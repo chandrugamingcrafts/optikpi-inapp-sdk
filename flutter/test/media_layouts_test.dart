@@ -469,6 +469,36 @@ void main() {
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await tester.pump();
     expect(controller.playCalls, 1);
+
+    // Once a non-looping clip finishes, backgrounding and resuming must not restart it.
+    controller.value = controller.value.copyWith(
+      isPlaying: false,
+      position: controller.value.duration,
+    );
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    expect(controller.playCalls, 1);
+  });
+
+  testWidgets('PopupMediaView keeps gradient fallback image as poster during video startup', (
+    tester,
+  ) async {
+    String? receivedPoster;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: PopupMediaView(
+          video: const PopupVideo(url: 'https://cdn.example/clip.mp4'),
+          image: const PopupImage(url: 'gradient:#101828,#7F56D9'),
+          placeholder: Colors.white,
+          videoBuilder: (context, video, {posterUrl, required onError}) {
+            receivedPoster = posterUrl;
+            return const SizedBox.expand();
+          },
+        ),
+      ),
+    );
+    expect(receivedPoster, 'gradient:#101828,#7F56D9');
   });
 
   testWidgets('media modal without explicit overlay renders default contrast overlay', (

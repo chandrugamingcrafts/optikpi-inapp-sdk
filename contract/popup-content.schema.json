@@ -5,6 +5,9 @@
   "description": "The content of one in-app pop-up, version 1. Written from PopupContent in app_next `app/shared/popup/popup.types.ts` (dev), with the per-layout rules of POPUP_LAYOUTS. This is what the server should send. SDKs read more loosely (see fixtures/content-cases.json), and they ignore fields they don't know.",
   "type": "object",
   "required": ["version", "layout", "size", "buttons", "close", "theme"],
+  "dependentRequired": {
+    "video": ["image"]
+  },
   "properties": {
     "version": { "const": 1 },
     "layout": { "enum": ["modal", "fullscreen", "bottomSheet", "banner", "toast", "imageOnly"] },

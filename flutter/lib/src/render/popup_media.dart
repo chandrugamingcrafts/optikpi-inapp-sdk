@@ -118,6 +118,8 @@ class _PopupVideoPlayerState extends State<PopupVideoPlayer> with WidgetsBinding
   bool _hasFirstFrame = false;
   bool _failed = false;
   bool _isForeground = true;
+  bool _pausedByLifecycle = false;
+  bool _deferredAutoplay = false;
 
   static bool _isForegroundState(AppLifecycleState? state) =>
       state == null || state == AppLifecycleState.resumed;
@@ -138,6 +140,8 @@ class _PopupVideoPlayerState extends State<PopupVideoPlayer> with WidgetsBinding
       _initialized = false;
       _hasFirstFrame = false;
       _failed = false;
+      _pausedByLifecycle = false;
+      _deferredAutoplay = false;
       _startController();
     }
   }
@@ -151,13 +155,18 @@ class _PopupVideoPlayerState extends State<PopupVideoPlayer> with WidgetsBinding
       if (!_hasFirstFrame && _startupTimer == null) {
         _scheduleStartupTimeout(controller);
       }
-      if (_initialized && !controller.value.isPlaying) {
-        unawaited(controller.play());
+      if (_initialized && (_deferredAutoplay || _pausedByLifecycle)) {
+        _deferredAutoplay = false;
+        _pausedByLifecycle = false;
+        if (!controller.value.isPlaying) {
+          unawaited(controller.play());
+        }
       }
     } else {
       _startupTimer?.cancel();
       _startupTimer = null;
       if (_initialized && controller.value.isPlaying) {
+        _pausedByLifecycle = true;
         unawaited(controller.pause());
       }
     }
@@ -214,7 +223,10 @@ class _PopupVideoPlayerState extends State<PopupVideoPlayer> with WidgetsBinding
       // Mount the VideoPlayer texture behind the poster so the platform surface can deliver its
       // first frame, while keeping the poster visible until playback actually advances.
       setState(() => _initialized = true);
-      if (!_isForeground) return;
+      if (!_isForeground) {
+        _deferredAutoplay = true;
+        return;
+      }
       await controller.play();
       if (mounted && !_failed && identical(_controller, controller)) {
         _checkFirstFrame(controller);
@@ -338,9 +350,7 @@ class _PopupMediaViewState extends State<PopupMediaView> {
   String? get _posterUrl {
     final poster = widget.video?.posterUrl;
     if (poster != null && poster.isNotEmpty) return poster;
-    final img = widget.image;
-    if (img != null && !img.isGradient) return img.url;
-    return null;
+    return widget.image?.url;
   }
 
   void _handleVideoError() {
