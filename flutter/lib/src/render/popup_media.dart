@@ -268,10 +268,10 @@ class _PopupVideoPlayerState extends State<PopupVideoPlayer> with WidgetsBinding
   void _checkFirstFrame(VideoPlayerController controller) {
     if (_hasFirstFrame || _failed) return;
     final value = controller.value;
-    if (value.isInitialized &&
-        value.isPlaying &&
-        !value.isBuffering &&
-        value.position > Duration.zero) {
+    final played = value.isPlaying && !value.isBuffering && value.position > Duration.zero;
+    final completed =
+        value.isCompleted || (value.duration > Duration.zero && value.position >= value.duration);
+    if (value.isInitialized && (played || completed)) {
       _startupTimer?.cancel();
       _startupTimer = null;
       if (mounted) {

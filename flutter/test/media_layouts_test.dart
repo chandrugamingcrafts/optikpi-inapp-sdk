@@ -436,6 +436,42 @@ void main() {
     await tester.pump();
     expect(timeoutErrors, 1);
     expect(stalledController.disposed, isTrue);
+
+    // Short non-looping clip that completes before any playing-position notification still
+    // clears the poster and cancels the startup timeout without reporting an error.
+    var shortClipErrors = 0;
+    late _FakeVideoPlayerController shortController;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: PopupVideoPlayer(
+          key: const ValueKey('short-completed'),
+          video: const PopupVideo(url: 'https://cdn.example/short.mp4', loop: false),
+          posterUrl: 'https://cdn.example/poster.png',
+          images: cache,
+          placeholder: Colors.white,
+          startupTimeout: const Duration(seconds: 5),
+          controllerFactory: (_) {
+            shortController = _FakeVideoPlayerController();
+            return shortController;
+          },
+          onError: () => shortClipErrors++,
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.byType(PopupImageView), findsOneWidget);
+
+    shortController.value = shortController.value.copyWith(
+      isPlaying: false,
+      isBuffering: false,
+      isCompleted: true,
+      position: shortController.value.duration,
+    );
+    await tester.pump();
+    expect(find.byType(PopupImageView), findsNothing);
+
+    await tester.pump(const Duration(seconds: 6));
+    expect(shortClipErrors, 0);
   });
 
   testWidgets('PopupVideoPlayer defers autoplay when backgrounded during initialize', (
