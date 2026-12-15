@@ -1,10 +1,13 @@
 import 'dart:math' as math;
-import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
 import '../model/popup_content.dart';
 import 'popup_image_cache.dart';
+import 'popup_media.dart';
+
+export 'popup_media.dart'
+    show PopupImageView, PopupMediaView, PopupOverlayLayer, PopupVideoBuilder, PopupVideoPlayer;
 
 /* Draws one PopupContent over the whole screen. A port of app_next
    `app/shared/popup/components/PopupRenderer.tsx` (dev): the same layouts, sizes and spacing, with
@@ -21,8 +24,10 @@ import 'popup_image_cache.dart';
 abstract final class PopupKeys {
   static const card = ValueKey('optikpi_inapp.card');
   static const overlay = ValueKey('optikpi_inapp.overlay');
+  static const mediaOverlay = ValueKey('optikpi_inapp.mediaOverlay');
   static const close = ValueKey('optikpi_inapp.close');
   static const image = ValueKey('optikpi_inapp.image');
+  static const video = ValueKey('optikpi_inapp.video');
   static ValueKey<String> button(int index) => ValueKey('optikpi_inapp.button.$index');
 }
 
@@ -43,6 +48,7 @@ class PopupView extends StatelessWidget {
     required this.onClose,
     required this.onOutsideTap,
     this.images,
+    this.videoBuilder,
   });
 
   final PopupContent content;
@@ -60,6 +66,9 @@ class PopupView extends StatelessWidget {
   final VoidCallback onOutsideTap;
 
   final PopupImageCache? images;
+
+  /// Optional override for video rendering (defaults to [PopupVideoPlayer]).
+  final PopupVideoBuilder? videoBuilder;
 
   @override
   Widget build(BuildContext context) {
@@ -105,6 +114,21 @@ class _Layout {
 
   // ---- shared pieces ------------------------------------------------------------------------
 
+  static const Color _white = Color(0xFFFFFFFF);
+
+  static const PopupOverlay _defaultFullscreenOverlay = PopupOverlay(
+    mode: PopupOverlayMode.solid,
+    color: Color(0xFF000000),
+    endColor: Color(0x00000000),
+  );
+
+  ({int top, int bottom}) _levelWeights(PopupContentLevel level) => switch (level) {
+    PopupContentLevel.level1 => (top: 0, bottom: 1),
+    PopupContentLevel.level2 => (top: 1, bottom: 2),
+    PopupContentLevel.level3 => (top: 2, bottom: 1),
+    PopupContentLevel.level4 => (top: 1, bottom: 0),
+  };
+
   Widget _overlay() => Positioned.fill(
     child: GestureDetector(
       key: PopupKeys.overlay,
@@ -115,8 +139,8 @@ class _Layout {
   );
 
   /// `CloseButton`: a 24 px circle 8 px in from the corner, inside a 40 px tap target.
-  Widget _closeButton({required bool dark, double top = 0}) {
-    if (!content.close.show) return const SizedBox.shrink();
+  Widget _closeButton({required bool dark, double top = 0, bool forceShow = false}) {
+    if (!forceShow && !content.close.show) return const SizedBox.shrink();
     final left = content.close.position == PopupClosePosition.topLeft;
     return Positioned(
       top: top,
@@ -140,11 +164,7 @@ class _Layout {
                   shape: BoxShape.circle,
                   color: dark ? const Color(0x66000000) : const Color(0xCCFFFFFF),
                 ),
-                child: Icon(
-                  Icons.close,
-                  size: 16,
-                  color: dark ? const Color(0xFFFFFFFF) : const Color(0xFF374151),
-                ),
+                child: Icon(Icons.close, size: 16, color: dark ? _white : const Color(0xFF374151)),
               ),
             ),
           ),
@@ -167,42 +187,55 @@ class _Layout {
     );
   }
 
-  Widget _title({double size = 16, double? height = 1.375, int? maxLines}) => Text(
+  Widget _title({
+    double size = 16,
+    double? height = 1.375,
+    int? maxLines,
+    Color? foregroundColor,
+  }) => Text(
     content.title!,
-    maxLines: maxLines,
-    overflow: maxLines == null ? null : TextOverflow.ellipsis,
-    style: TextStyle(fontSize: size, fontWeight: FontWeight.w600, height: height),
-  );
-
-  Widget _body({double size = 14, double? height = 1.625, int? maxLines}) => Text(
-    content.body!,
     maxLines: maxLines,
     overflow: maxLines == null ? null : TextOverflow.ellipsis,
     style: TextStyle(
       fontSize: size,
+      fontWeight: FontWeight.w600,
       height: height,
-      color: theme.text.withValues(alpha: theme.text.a * 0.8),
+      color: foregroundColor,
     ),
   );
+
+  Widget _body({double size = 14, double? height = 1.625, int? maxLines, Color? foregroundColor}) {
+    final base = foregroundColor ?? theme.text;
+    return Text(
+      content.body!,
+      maxLines: maxLines,
+      overflow: maxLines == null ? null : TextOverflow.ellipsis,
+      style: TextStyle(fontSize: size, height: height, color: base.withValues(alpha: base.a * 0.8)),
+    );
+  }
 
   bool get _hasTitle => content.title != null && content.title!.isNotEmpty;
   bool get _hasBody => content.body != null && content.body!.isNotEmpty;
 
   /// `textBlock`
-  Widget _textBlock() => Column(
+  Widget _textBlock({Color? foregroundColor}) => Column(
     mainAxisSize: MainAxisSize.min,
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      if (_hasTitle) _title(),
-      if (_hasBody) ...[if (_hasTitle) const SizedBox(height: 6), _body()],
+      if (_hasTitle) _title(foregroundColor: foregroundColor),
+      if (_hasBody) ...[
+        if (_hasTitle) const SizedBox(height: 6),
+        _body(foregroundColor: foregroundColor),
+      ],
     ],
   );
 
   /// `Buttons`: stacked full width with `mt-4`, or a compact row for banner and toast.
-  Widget _buttons(List<PopupButton> buttons, {bool compact = false}) {
+  Widget _buttons(List<PopupButton> buttons, {bool compact = false, Color? foregroundColor}) {
     if (buttons.isEmpty) return const SizedBox.shrink();
     final items = [
-      for (final (index, button) in buttons.indexed) _button(index, button, compact: compact),
+      for (final (index, button) in buttons.indexed)
+        _button(index, button, compact: compact, foregroundColor: foregroundColor),
     ];
     if (compact) {
       // Flexible so a long label ellipsises instead of overflowing the banner or toast.
@@ -228,8 +261,9 @@ class _Layout {
     );
   }
 
-  Widget _button(int index, PopupButton button, {required bool compact}) {
+  Widget _button(int index, PopupButton button, {required bool compact, Color? foregroundColor}) {
     final primary = button.style == PopupButtonStyle.primary;
+    final secondaryText = foregroundColor ?? theme.text;
     return Semantics(
       button: true,
       child: GestureDetector(
@@ -244,7 +278,8 @@ class _Layout {
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(8),
             color: primary ? theme.primary : null,
-            border: primary ? null : Border.all(color: theme.text.withValues(alpha: 0x33 / 0xFF)),
+            border:
+                primary ? null : Border.all(color: secondaryText.withValues(alpha: 0x33 / 0xFF)),
           ),
           child: Text(
             button.label.isEmpty ? 'Button' : button.label,
@@ -256,7 +291,7 @@ class _Layout {
               fontSize: compact ? 12 : 14,
               height: compact ? 16 / 12 : 20 / 14,
               fontWeight: FontWeight.w600,
-              color: primary ? const Color(0xFFFFFFFF) : theme.text,
+              color: primary ? _white : secondaryText,
             ),
           ),
         ),
@@ -293,45 +328,63 @@ class _Layout {
   // ---- layouts ------------------------------------------------------------------------------
 
   Widget _fullscreen() {
-    final hasImage = content.image != null;
+    final hasMedia = content.hasMediaBackground;
+    final foreground = hasMedia ? _white : theme.text;
+    final overlayConfig = content.overlay ?? _defaultFullscreenOverlay;
+    final weights = _levelWeights(content.contentLevel);
+
     return Stack(
       key: PopupKeys.card,
       children: [
+        Positioned.fill(child: ColoredBox(color: theme.background)),
+        if (hasMedia)
+          Positioned.fill(
+            child: PopupMediaView(
+              video: content.video,
+              image: content.image,
+              images: view.images,
+              placeholder: foreground,
+              videoBuilder: view.videoBuilder,
+              videoKey: PopupKeys.video,
+            ),
+          ),
         Positioned.fill(
-          child: ColoredBox(
-            color: theme.background,
-            // Fills the screen when the content fits; scrolls as a whole when it doesn't.
+          child: PopupOverlayLayer(
+            key: PopupKeys.mediaOverlay,
+            overlay: overlayConfig,
+            fallbackOpacity: theme.overlayOpacity,
+          ),
+        ),
+        Positioned.fill(
+          child: DefaultTextStyle.merge(
+            style: TextStyle(color: foreground),
             child: CustomScrollView(
               slivers: [
                 SliverFillRemaining(
                   hasScrollBody: false,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      if (hasImage) SizedBox(height: screen.height * 0.52, child: _image()),
-                      Expanded(
-                        child: Padding(
-                          padding: EdgeInsets.fromLTRB(
-                            24 + insets.left,
-                            24 + (hasImage ? 0 : insets.top),
-                            24 + insets.right,
-                            24 + insets.bottom,
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [_textBlock(), _buttons(content.buttons)],
-                          ),
-                        ),
-                      ),
-                    ],
+                  child: Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      24 + insets.left,
+                      48 + insets.top,
+                      24 + insets.right,
+                      24 + insets.bottom,
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (weights.top > 0) Spacer(flex: weights.top),
+                        _textBlock(foregroundColor: foreground),
+                        _buttons(content.buttons, foregroundColor: foreground),
+                        if (weights.bottom > 0) Spacer(flex: weights.bottom),
+                      ],
+                    ),
                   ),
                 ),
               ],
             ),
           ),
         ),
-        _closeButton(dark: true, top: insets.top),
+        _closeButton(dark: hasMedia || theme.isDarkBackground, top: insets.top, forceShow: true),
       ],
     );
   }
@@ -613,41 +666,118 @@ class _Layout {
     final iab = content.size == PopupSize.iab_300x250;
     final width = _cardWidth(content.size);
     final buttons = iab ? content.buttons.take(1).toList() : content.buttons;
-    final Widget inner;
-    if (iab) {
-      inner = Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Expanded(child: SingleChildScrollView(child: _textBlock())),
-            _buttons(buttons),
-          ],
-        ),
-      );
-    } else {
-      // Sizes to its content; past the 90% height cap (long text, a landscape phone, large
-      // text) the whole card scrolls.
-      inner = SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (content.image != null)
-              SizedBox(height: content.size == PopupSize.sm ? 96 : 144, child: _image()),
-            Padding(
-              padding: const EdgeInsets.all(20),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [_textBlock(), _buttons(buttons)],
+    final showModalMedia = content.hasMediaBackground;
+    final maxHeight = (screen.height - insets.vertical) * 0.9;
+    final fixed = iab ? _fitRatio(width, 300 / 250) : null;
+
+    final Widget cardBody;
+    if (showModalMedia) {
+      final foreground = _white;
+      final minHeight = switch (content.size) {
+        PopupSize.sm => 200.0,
+        PopupSize.md => 280.0,
+        PopupSize.lg => 360.0,
+        _ => fixed?.height ?? 250.0,
+      };
+      final clampedMinHeight = math.min(minHeight, maxHeight);
+      final weights = iab ? (top: 1, bottom: 0) : _levelWeights(content.contentLevel);
+
+      cardBody = Stack(
+        children: [
+          Positioned.fill(
+            child: PopupMediaView(
+              video: content.video,
+              image: content.image,
+              images: view.images,
+              placeholder: foreground,
+              videoBuilder: view.videoBuilder,
+              videoKey: PopupKeys.video,
+            ),
+          ),
+          if (content.overlay != null)
+            Positioned.fill(
+              child: PopupOverlayLayer(
+                key: PopupKeys.mediaOverlay,
+                overlay: content.overlay!,
+                fallbackOpacity: theme.overlayOpacity,
               ),
             ),
-          ],
-        ),
+          DefaultTextStyle.merge(
+            style: TextStyle(color: foreground),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final effectiveMin = math.min(clampedMinHeight, constraints.maxHeight);
+                return SingleChildScrollView(
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(minHeight: effectiveMin),
+                    child: IntrinsicHeight(
+                      child: Padding(
+                        padding:
+                            iab
+                                ? const EdgeInsets.fromLTRB(16, 40, 16, 16)
+                                : const EdgeInsets.fromLTRB(20, 40, 20, 20),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            if (weights.top > 0) Spacer(flex: weights.top),
+                            _textBlock(foregroundColor: foreground),
+                            _buttons(buttons, foregroundColor: foreground),
+                            if (weights.bottom > 0) Spacer(flex: weights.bottom),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+          _closeButton(dark: true),
+        ],
+      );
+    } else {
+      final Widget inner;
+      if (iab) {
+        inner = Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(child: SingleChildScrollView(child: _textBlock())),
+              _buttons(buttons),
+            ],
+          ),
+        );
+      } else {
+        // Sizes to its content; past the 90% height cap (long text, a landscape phone, large
+        // text) the whole card scrolls.
+        inner = SingleChildScrollView(
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [_textBlock(), _buttons(buttons)],
+            ),
+          ),
+        );
+      }
+      cardBody = Stack(
+        children: [
+          if (content.overlay != null)
+            Positioned.fill(
+              child: PopupOverlayLayer(
+                key: PopupKeys.mediaOverlay,
+                overlay: content.overlay!,
+                fallbackOpacity: theme.overlayOpacity,
+              ),
+            ),
+          inner,
+          _closeButton(dark: theme.isDarkBackground),
+        ],
       );
     }
-    final fixed = iab ? _fitRatio(width, 300 / 250) : null;
+
     return Stack(
       children: [
         _overlay(),
@@ -656,7 +786,7 @@ class _Layout {
             key: PopupKeys.card,
             width: fixed?.width ?? width,
             height: fixed?.height,
-            constraints: BoxConstraints(maxHeight: (screen.height - insets.vertical) * 0.9),
+            constraints: BoxConstraints(maxHeight: maxHeight),
             clipBehavior: Clip.antiAlias,
             decoration: _card(
               radius: BorderRadius.circular(theme.radius),
@@ -669,73 +799,10 @@ class _Layout {
                 ),
               ],
             ),
-            child: Stack(
-              children: [
-                inner,
-                _closeButton(dark: theme.isDarkBackground || content.image != null),
-              ],
-            ),
+            child: cardBody,
           ),
         ),
       ],
-    );
-  }
-}
-
-/// `PopupImage`: `gradient:#a,#b` draws a 135° gradient, anything else is loaded through the
-/// cache and drawn with `object-cover`.
-class PopupImageView extends StatelessWidget {
-  const PopupImageView({super.key, required this.image, this.images, required this.placeholder});
-
-  final PopupImage image;
-  final PopupImageCache? images;
-
-  /// The pop-up's text colour; the empty image area is a faint wash of it.
-  final Color placeholder;
-
-  @override
-  Widget build(BuildContext context) {
-    final Widget child;
-    if (image.isGradient) {
-      child = DecoratedBox(
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: image.gradientColors,
-          ),
-        ),
-        child: const SizedBox.expand(),
-      );
-    } else {
-      child = _bitmap();
-    }
-    return Semantics(image: true, label: image.alt, excludeSemantics: true, child: child);
-  }
-
-  Widget _bitmap() {
-    final empty = ColoredBox(
-      color: placeholder.withValues(alpha: 0.08),
-      child: const SizedBox.expand(),
-    );
-    Widget draw(Uint8List? bytes) =>
-        bytes == null
-            ? empty
-            : Image.memory(
-              bytes,
-              fit: BoxFit.cover,
-              gaplessPlayback: true,
-              errorBuilder: (_, __, ___) => empty,
-            );
-    final cache = images;
-    if (cache == null) {
-      return Image.network(image.url, fit: BoxFit.cover, errorBuilder: (_, __, ___) => empty);
-    }
-    final ready = cache.peek(image.url);
-    if (ready != null) return SizedBox.expand(child: draw(ready));
-    return FutureBuilder(
-      future: cache.load(image.url),
-      builder: (context, snapshot) => SizedBox.expand(child: draw(snapshot.data)),
     );
   }
 }

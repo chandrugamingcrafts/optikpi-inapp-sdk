@@ -18,7 +18,7 @@ export 'src/events/popup_event.dart' show PopupEvent, PopupEventType;
 export 'src/model/inapp_popup.dart' show InAppPopup, PopupFetchResult;
 export 'src/model/popup_content.dart';
 export 'src/render/popup_host.dart' show PopupHost;
-export 'src/render/popup_view.dart' show PopupKeys, PopupView;
+export 'src/render/popup_view.dart' show PopupKeys, PopupOverlayLayer, PopupVideoBuilder, PopupView;
 export 'src/source/popup_source.dart' show PopupHttpException, PopupRequestContext, PopupSource;
 export 'src/version.dart' show optikpiInAppVersion;
 

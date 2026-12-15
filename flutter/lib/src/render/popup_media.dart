@@ -1,0 +1,330 @@
+import 'dart:async';
+import 'dart:math' as math;
+import 'dart:typed_data';
+
+import 'package:flutter/material.dart';
+import 'package:video_player/video_player.dart';
+
+import '../log.dart';
+import '../model/popup_content.dart';
+import 'popup_image_cache.dart';
+
+/// Builds the video playback widget for [video]. Defaults to [PopupVideoPlayer] backed by
+/// `video_player`. Tests can inject a fake builder to verify playback and error-fallback states
+/// without platform channels or network access.
+typedef PopupVideoBuilder =
+    Widget Function(
+      BuildContext context,
+      PopupVideo video, {
+      String? posterUrl,
+      required VoidCallback onError,
+    });
+
+/// `PopupImage`: `gradient:#a,#b` draws a 135° gradient, anything else is loaded through the
+/// cache and drawn with `object-cover`. Animated GIFs are decoded and animated natively by
+/// Flutter's `Image.memory` / `Image.network`.
+class PopupImageView extends StatelessWidget {
+  const PopupImageView({super.key, required this.image, this.images, required this.placeholder});
+
+  final PopupImage image;
+  final PopupImageCache? images;
+
+  /// The pop-up's text colour; the empty image area is a faint wash of it.
+  final Color placeholder;
+
+  @override
+  Widget build(BuildContext context) {
+    final Widget child;
+    if (image.isGradient) {
+      child = DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: image.gradientColors,
+          ),
+        ),
+        child: const SizedBox.expand(),
+      );
+    } else {
+      child = _bitmap();
+    }
+    return Semantics(image: true, label: image.alt, excludeSemantics: true, child: child);
+  }
+
+  Widget _bitmap() {
+    final empty = ColoredBox(
+      color: placeholder.withValues(alpha: 0.08),
+      child: const SizedBox.expand(),
+    );
+    Widget draw(Uint8List? bytes) =>
+        bytes == null
+            ? empty
+            : Image.memory(
+              bytes,
+              fit: BoxFit.cover,
+              gaplessPlayback: true,
+              errorBuilder: (_, __, ___) => empty,
+            );
+    final cache = images;
+    if (cache == null) {
+      return Image.network(image.url, fit: BoxFit.cover, errorBuilder: (_, __, ___) => empty);
+    }
+    final ready = cache.peek(image.url);
+    if (ready != null) return SizedBox.expand(child: draw(ready));
+    return FutureBuilder(
+      future: cache.load(image.url),
+      builder: (context, snapshot) => SizedBox.expand(child: draw(snapshot.data)),
+    );
+  }
+}
+
+/// Autoplaying, muted, looping MP4 video player backed by `video_player`. Shows [posterUrl]
+/// while initializing, disposes the controller on close, and invokes [onError] if initialization
+/// or playback fails so [PopupMediaView] can fall back to the still image.
+class PopupVideoPlayer extends StatefulWidget {
+  const PopupVideoPlayer({
+    super.key,
+    required this.video,
+    this.posterUrl,
+    this.images,
+    required this.placeholder,
+    required this.onError,
+  });
+
+  final PopupVideo video;
+  final String? posterUrl;
+  final PopupImageCache? images;
+  final Color placeholder;
+  final VoidCallback onError;
+
+  @override
+  State<PopupVideoPlayer> createState() => _PopupVideoPlayerState();
+}
+
+class _PopupVideoPlayerState extends State<PopupVideoPlayer> {
+  VideoPlayerController? _controller;
+  bool _initialized = false;
+  bool _failed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _startController();
+  }
+
+  @override
+  void didUpdateWidget(covariant PopupVideoPlayer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.video.url != widget.video.url || oldWidget.video.loop != widget.video.loop) {
+      _disposeController();
+      _initialized = false;
+      _failed = false;
+      _startController();
+    }
+  }
+
+  @override
+  void dispose() {
+    _disposeController();
+    super.dispose();
+  }
+
+  void _disposeController() {
+    final controller = _controller;
+    _controller = null;
+    if (controller == null) return;
+    controller.removeListener(_onControllerUpdate);
+    unawaited(controller.dispose());
+  }
+
+  void _startController() {
+    final uri = Uri.tryParse(widget.video.url);
+    if (uri == null || !(uri.isScheme('https') || uri.isScheme('http'))) {
+      _reportError('invalid video url: ${widget.video.url}');
+      return;
+    }
+    final controller = VideoPlayerController.networkUrl(uri);
+    _controller = controller;
+    controller.addListener(_onControllerUpdate);
+    unawaited(_initAndPlay(controller));
+  }
+
+  Future<void> _initAndPlay(VideoPlayerController controller) async {
+    try {
+      await controller.initialize();
+      if (!mounted || _failed || !identical(_controller, controller)) return;
+      await controller.setVolume(0);
+      await controller.setLooping(widget.video.loop);
+      await controller.play();
+      if (mounted && !_failed && identical(_controller, controller)) {
+        setState(() => _initialized = true);
+      }
+    } catch (error) {
+      if (!identical(_controller, controller)) return;
+      _reportError('video failed: ${widget.video.url} ($error)');
+    }
+  }
+
+  void _onControllerUpdate() {
+    final controller = _controller;
+    if (controller == null || _failed) return;
+    if (controller.value.hasError) {
+      _reportError('video playback error: ${controller.value.errorDescription}');
+    }
+  }
+
+  void _reportError(String message) {
+    if (_failed) return;
+    _failed = true;
+    inAppLog(message);
+    if (!mounted) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) widget.onError();
+    });
+  }
+
+  Widget _poster() {
+    final url = widget.posterUrl;
+    if (url == null || url.isEmpty) {
+      return ColoredBox(
+        color: widget.placeholder.withValues(alpha: 0.08),
+        child: const SizedBox.expand(),
+      );
+    }
+    return PopupImageView(
+      image: PopupImage(url: url),
+      images: widget.images,
+      placeholder: widget.placeholder,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final controller = _controller;
+    if (!_initialized || controller == null) {
+      return _poster();
+    }
+    final size = controller.value.size;
+    final width = size.width > 0 ? size.width : 16.0;
+    final height = size.height > 0 ? size.height : 9.0;
+    return ClipRect(
+      child: FittedBox(
+        fit: BoxFit.cover,
+        clipBehavior: Clip.hardEdge,
+        child: SizedBox(width: width, height: height, child: VideoPlayer(controller)),
+      ),
+    );
+  }
+}
+
+/// Renders an autoplaying muted looping MP4 video when [video] is set, falling back to [image]
+/// (still image, animated GIF, or `gradient:`) on playback error or when no video is present.
+class PopupMediaView extends StatefulWidget {
+  const PopupMediaView({
+    super.key,
+    this.video,
+    this.image,
+    this.images,
+    required this.placeholder,
+    this.videoBuilder,
+    this.videoKey,
+  });
+
+  final PopupVideo? video;
+  final PopupImage? image;
+  final PopupImageCache? images;
+  final Color placeholder;
+  final PopupVideoBuilder? videoBuilder;
+  final Key? videoKey;
+
+  @override
+  State<PopupMediaView> createState() => _PopupMediaViewState();
+}
+
+class _PopupMediaViewState extends State<PopupMediaView> {
+  bool _hasVideoError = false;
+
+  @override
+  void didUpdateWidget(covariant PopupMediaView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.video?.url != widget.video?.url) {
+      _hasVideoError = false;
+    }
+  }
+
+  String? get _posterUrl {
+    final poster = widget.video?.posterUrl;
+    if (poster != null && poster.isNotEmpty) return poster;
+    final img = widget.image;
+    if (img != null && !img.isGradient) return img.url;
+    return null;
+  }
+
+  void _handleVideoError() {
+    if (!mounted || _hasVideoError) return;
+    setState(() => _hasVideoError = true);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final video = widget.video;
+    if (video != null && !_hasVideoError) {
+      final posterUrl = _posterUrl;
+      final builder = widget.videoBuilder;
+      final child =
+          builder != null
+              ? builder(context, video, posterUrl: posterUrl, onError: _handleVideoError)
+              : PopupVideoPlayer(
+                video: video,
+                posterUrl: posterUrl,
+                images: widget.images,
+                placeholder: widget.placeholder,
+                onError: _handleVideoError,
+              );
+      return KeyedSubtree(key: widget.videoKey, child: SizedBox.expand(child: child));
+    }
+
+    final image = widget.image;
+    if (image != null) {
+      return SizedBox.expand(
+        child: PopupImageView(image: image, images: widget.images, placeholder: widget.placeholder),
+      );
+    }
+
+    return const SizedBox.shrink();
+  }
+}
+
+/// Renders a [PopupOverlay] (solid colour or linear gradient from structured fields) at the
+/// effective opacity (`overlay.opacity ?? fallbackOpacity`), ignoring pointer events.
+class PopupOverlayLayer extends StatelessWidget {
+  const PopupOverlayLayer({super.key, required this.overlay, required this.fallbackOpacity});
+
+  final PopupOverlay overlay;
+  final double fallbackOpacity;
+
+  @override
+  Widget build(BuildContext context) {
+    final opacity = (overlay.opacity ?? fallbackOpacity).clamp(0.0, 1.0);
+    final Widget fill;
+    if (overlay.mode == PopupOverlayMode.gradient) {
+      final radians = overlay.angle * math.pi / 180.0;
+      final dx = math.sin(radians);
+      final dy = -math.cos(radians);
+      fill = DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment(-dx, -dy),
+            end: Alignment(dx, dy),
+            colors: [overlay.color, overlay.endColor ?? const Color(0x00000000)],
+          ),
+        ),
+        child: const SizedBox.expand(),
+      );
+    } else {
+      fill = ColoredBox(color: overlay.color, child: const SizedBox.expand());
+    }
+    return IgnorePointer(child: Opacity(opacity: opacity, child: fill));
+  }
+}
