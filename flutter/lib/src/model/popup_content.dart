@@ -21,6 +21,34 @@ enum PopupButtonStyle { primary, secondary }
 
 enum PopupClosePosition { topRight, topLeft }
 
+enum PopupFullscreenBackground { image, color }
+
+enum PopupOverlayMode { solid, gradient }
+
+enum PopupContentLevel {
+  level1(1),
+  level2(2),
+  level3(3),
+  level4(4);
+
+  const PopupContentLevel(this.value);
+
+  final int value;
+
+  static PopupContentLevel? tryParse(Object? raw) {
+    if (raw is int) {
+      for (final level in values) {
+        if (level.value == raw) return level;
+      }
+    }
+    return null;
+  }
+}
+
+enum PopupWebLayout { modal, imageOnly }
+
+enum PopupWebActionType { url, dismiss }
+
 T? _enumByName<T extends Enum>(List<T> values, Object? name) {
   if (name is! String) return null;
   for (final value in values) {
@@ -150,12 +178,84 @@ class PopupAction {
   };
 }
 
+/// Web SDK only button action. Parsed losslessly on Flutter and ignored for rendering.
+class PopupWebAction {
+  const PopupWebAction({required this.type, this.value, this.openInNewTab});
+
+  final PopupWebActionType type;
+  final String? value;
+  final bool? openInNewTab;
+
+  static PopupWebAction? tryParse(Object? json) {
+    final map = _map(json);
+    final type = _enumByName(PopupWebActionType.values, map?['type']);
+    if (type == null) return null;
+    return PopupWebAction(
+      type: type,
+      value: _string(map!['value']),
+      openInNewTab: map['openInNewTab'] is bool ? map['openInNewTab'] as bool : null,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'type': type.name,
+    if (value != null) 'value': value,
+    if (openInNewTab != null) 'openInNewTab': openInNewTab,
+  };
+}
+
+/// Web SDK only image tap action. Parsed losslessly on Flutter and ignored for rendering.
+class PopupWebTapAction {
+  const PopupWebTapAction({this.value, this.openInNewTab});
+
+  final String? value;
+  final bool? openInNewTab;
+
+  static PopupWebTapAction? tryParse(Object? json) {
+    final map = _map(json);
+    if (map == null || map['type'] != 'url') return null;
+    return PopupWebTapAction(
+      value: _string(map['value']),
+      openInNewTab: map['openInNewTab'] is bool ? map['openInNewTab'] as bool : null,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'type': 'url',
+    if (value != null) 'value': value,
+    if (openInNewTab != null) 'openInNewTab': openInNewTab,
+  };
+}
+
+/// Web SDK only landscape image. Parsed losslessly on Flutter and ignored for rendering.
+class PopupWebImage {
+  const PopupWebImage({required this.url, this.alt});
+
+  final String url;
+  final String? alt;
+
+  static PopupWebImage? tryParse(Object? json) {
+    final map = _map(json);
+    final url = _string(map?['url'])?.trim();
+    if (url == null || url.isEmpty) return null;
+    return PopupWebImage(url: url, alt: _string(map!['alt']));
+  }
+
+  Map<String, dynamic> toJson() => {'url': url, if (alt != null) 'alt': alt};
+}
+
 class PopupButton {
-  const PopupButton({required this.label, required this.style, required this.action});
+  const PopupButton({
+    required this.label,
+    required this.style,
+    required this.action,
+    this.webAction,
+  });
 
   final String label;
   final PopupButtonStyle style;
   final PopupAction action;
+  final PopupWebAction? webAction;
 
   /// Null when the action is missing or unknown: a button we can't act on is not drawn.
   static PopupButton? tryParse(Object? json) {
@@ -167,19 +267,26 @@ class PopupButton {
       label: _string(map['label']) ?? '',
       style: _enumByName(PopupButtonStyle.values, map['style']) ?? PopupButtonStyle.primary,
       action: action,
+      webAction: PopupWebAction.tryParse(map['webAction']),
     );
   }
 
-  Map<String, dynamic> toJson() => {'label': label, 'style': style.name, 'action': action.toJson()};
+  Map<String, dynamic> toJson() => {
+    'label': label,
+    'style': style.name,
+    'action': action.toJson(),
+    if (webAction != null) 'webAction': webAction!.toJson(),
+  };
 }
 
 class PopupImage {
-  const PopupImage({required this.url, this.alt, this.tapAction});
+  const PopupImage({required this.url, this.alt, this.tapAction, this.webTapAction});
 
   /// An image URL, or `gradient:#a,#b` for a placeholder gradient.
   final String url;
   final String? alt;
   final PopupAction? tapAction;
+  final PopupWebTapAction? webTapAction;
 
   static PopupImage? tryParse(Object? json) {
     final map = _map(json);
@@ -189,6 +296,7 @@ class PopupImage {
       url: url,
       alt: _string(map!['alt']),
       tapAction: PopupAction.tryParse(map['tapAction']),
+      webTapAction: PopupWebTapAction.tryParse(map['webTapAction']),
     );
   }
 
@@ -207,6 +315,92 @@ class PopupImage {
     'url': url,
     if (alt != null) 'alt': alt,
     if (tapAction != null) 'tapAction': tapAction!.toJson(),
+    if (webTapAction != null) 'webTapAction': webTapAction!.toJson(),
+  };
+}
+
+/// Optional looping muted MP4 video background. `image` stays required as the fallback.
+class PopupVideo {
+  const PopupVideo({required this.url, this.posterUrl, this.loop = true, this.muted = true});
+
+  final String url;
+  final String? posterUrl;
+  final bool loop;
+
+  /// Always true for v1 per contract.
+  final bool muted;
+
+  static PopupVideo? tryParse(Object? json) {
+    final map = _map(json);
+    final url = _string(map?['url'])?.trim();
+    if (url == null || url.isEmpty) return null;
+    final posterUrl = _string(map!['posterUrl'])?.trim();
+    return PopupVideo(
+      url: url,
+      posterUrl: posterUrl != null && posterUrl.isNotEmpty ? posterUrl : null,
+      loop: map['loop'] is bool ? map['loop'] as bool : true,
+      muted: true,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'url': url,
+    if (posterUrl != null) 'posterUrl': posterUrl,
+    'loop': loop,
+    'muted': muted,
+  };
+}
+
+/// Solid or linear-gradient overlay drawn above a media background.
+class PopupOverlay {
+  const PopupOverlay({
+    required this.mode,
+    required this.color,
+    this.endColor,
+    this.angle = 180,
+    this.css,
+    this.opacity,
+  });
+
+  final PopupOverlayMode mode;
+  final Color color;
+  final Color? endColor;
+
+  /// Gradient angle in degrees (180 = top to bottom).
+  final double angle;
+
+  /// Web-generated CSS color or gradient string; preserved losslessly. Native rendering uses the
+  /// structured fields above.
+  final String? css;
+
+  /// 0–1 opacity for the overlay layer (falls back to `theme.overlayOpacity` when null).
+  final double? opacity;
+
+  static PopupOverlay? tryParse(Object? json) {
+    final map = _map(json);
+    if (map == null) return null;
+    final mode = _enumByName(PopupOverlayMode.values, map['mode']);
+    final color = parsePopupOverlayColor(map['color']);
+    if (mode == null || color == null) return null;
+    final angle = map['angle'];
+    final opacity = map['opacity'];
+    return PopupOverlay(
+      mode: mode,
+      color: color,
+      endColor: parsePopupOverlayColor(map['endColor']),
+      angle: angle is num && angle.isFinite ? angle.toDouble() : 180.0,
+      css: _string(map['css']),
+      opacity: opacity is num && opacity.isFinite ? opacity.toDouble().clamp(0.0, 1.0) : null,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'mode': mode.name,
+    'color': _colorToHex(color),
+    if (endColor != null) 'endColor': _colorToHex(endColor!),
+    'angle': angle,
+    if (css != null) 'css': css,
+    if (opacity != null) 'opacity': opacity,
   };
 }
 
@@ -254,6 +448,33 @@ Color? parsePopupColor(Object? value) {
     return Color(int.parse('${hex.substring(6)}${hex.substring(0, 6)}', radix: 16));
   }
   return null;
+}
+
+final RegExp _rgbaPattern = RegExp(
+  r'^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})(?:\s*,\s*([0-9]*\.?[0-9]+))?\s*\)$',
+  caseSensitive: false,
+);
+
+/// Parses a CSS hex colour (`#RGB`, `#RRGGBB`, `#RRGGBBAA`), `transparent`, `rgb(...)`, or
+/// `rgba(...)` for [PopupOverlay].
+Color? parsePopupOverlayColor(Object? value) {
+  final hex = parsePopupColor(value);
+  if (hex != null) return hex;
+  if (value is! String) return null;
+  final trimmed = value.trim();
+  if (trimmed.toLowerCase() == 'transparent') return const Color(0x00000000);
+  final match = _rgbaPattern.firstMatch(trimmed);
+  if (match == null) return null;
+  final r = int.tryParse(match.group(1)!);
+  final g = int.tryParse(match.group(2)!);
+  final b = int.tryParse(match.group(3)!);
+  if (r == null || g == null || b == null || r > 255 || g > 255 || b > 255) return null;
+  final aRaw = match.group(4);
+  final alpha =
+      aRaw == null
+          ? 255
+          : ((double.tryParse(aRaw) ?? 1.0).clamp(0.0, 1.0) * 255).round().clamp(0, 255);
+  return Color.fromARGB(alpha, r, g, b);
 }
 
 String _colorToHex(Color color) {
@@ -315,7 +536,7 @@ class PopupTheme {
   };
 }
 
-enum PopupDeliveryUnit { hours, days }
+enum PopupDeliveryUnit { minutes, hours, days }
 
 /// Campaign-only, carried for completeness: the server applies it, the app never reads it.
 class PopupDelivery {
@@ -354,6 +575,7 @@ class PopupContent {
     required this.size,
     this.position,
     this.image,
+    this.video,
     this.title,
     this.body,
     this.buttons = const [],
@@ -362,6 +584,13 @@ class PopupContent {
     this.autoDismissSec,
     this.mergeTags,
     this.delivery,
+    this.fullscreenBackground,
+    this.overlay,
+    this.contentLevel = PopupContentLevel.level4,
+    this.webLayout,
+    this.webSize,
+    this.webContentLevel,
+    this.webImage,
   });
 
   final int version;
@@ -371,6 +600,7 @@ class PopupContent {
   /// banner / toast only
   final PopupPosition? position;
   final PopupImage? image;
+  final PopupVideo? video;
 
   /// Merge tags arrive already filled by the server; shown as is.
   final String? title;
@@ -386,7 +616,39 @@ class PopupContent {
   final List<String>? mergeTags;
   final PopupDelivery? delivery;
 
+  /// Explicit background mode when provided. Use [effectiveFullscreenBackground] when rendering.
+  final PopupFullscreenBackground? fullscreenBackground;
+  final PopupOverlay? overlay;
+  final PopupContentLevel contentLevel;
+
+  // Web SDK only fields: parsed losslessly, ignored for native rendering.
+  final PopupWebLayout? webLayout;
+  final PopupSize? webSize;
+  final int? webContentLevel;
+  final PopupWebImage? webImage;
+
   PopupLayoutSpec get spec => PopupLayoutSpec.all[layout]!;
+
+  bool get hasMedia => image != null || video != null;
+
+  /// Resolves [fullscreenBackground], defaulting to `image` when media is set and `color`
+  /// otherwise (matches `resolveFullscreenBackground` in popup.types.ts).
+  PopupFullscreenBackground get effectiveFullscreenBackground =>
+      fullscreenBackground ??
+      (hasMedia ? PopupFullscreenBackground.image : PopupFullscreenBackground.color);
+
+  /// True when a fullscreen or modal pop-up should draw its full-bleed media background.
+  bool get hasMediaBackground =>
+      effectiveFullscreenBackground == PopupFullscreenBackground.image && hasMedia;
+
+  /// Poster image for [video]: explicit `video.posterUrl`, else `image.url` (skipping `gradient:`).
+  String? get effectiveVideoPosterUrl {
+    final poster = video?.posterUrl;
+    if (poster != null && poster.isNotEmpty) return poster;
+    final img = image;
+    if (img != null && !img.isGradient) return img.url;
+    return null;
+  }
 
   /// Null when the layout is unknown or the version is not 1: skip the pop-up.
   static PopupContent? tryParse(Object? json) {
@@ -400,6 +662,8 @@ class PopupContent {
 
     final size = _enumByName(PopupSize.values, map['size']);
     final position = _enumByName(PopupPosition.values, map['position']);
+    final image = PopupImage.tryParse(map['image']);
+    final video = PopupVideo.tryParse(map['video']);
     final buttons = (map['buttons'] is List ? map['buttons'] as List : const [])
         .map(PopupButton.tryParse)
         .whereType<PopupButton>()
@@ -407,6 +671,20 @@ class PopupContent {
         .toList(growable: false);
     final autoDismiss = map['autoDismissSec'];
     final mergeTags = map['mergeTags'];
+    final explicitBackground = _enumByName(
+      PopupFullscreenBackground.values,
+      map['fullscreenBackground'],
+    );
+    final resolvedBackground =
+        explicitBackground ??
+        (image != null || video != null
+            ? PopupFullscreenBackground.image
+            : PopupFullscreenBackground.color);
+    final webContentLevelRaw = map['webContentLevel'];
+    final webContentLevel =
+        webContentLevelRaw is int && (webContentLevelRaw == 1 || webContentLevelRaw == 2)
+            ? webContentLevelRaw
+            : null;
 
     return PopupContent(
       layout: layout,
@@ -417,7 +695,8 @@ class PopupContent {
               : (position != null && spec.positions!.contains(position)
                   ? position
                   : spec.positions!.first),
-      image: PopupImage.tryParse(map['image']),
+      image: image,
+      video: video,
       title: spec.hasText ? _string(map['title']) : null,
       body: spec.hasText ? _string(map['body']) : null,
       buttons: buttons,
@@ -432,6 +711,13 @@ class PopupContent {
                   : null),
       mergeTags: mergeTags is List ? mergeTags.whereType<String>().toList(growable: false) : null,
       delivery: PopupDelivery.tryParse(map['delivery']),
+      fullscreenBackground: resolvedBackground,
+      overlay: PopupOverlay.tryParse(map['overlay']),
+      contentLevel: PopupContentLevel.tryParse(map['contentLevel']) ?? PopupContentLevel.level4,
+      webLayout: _enumByName(PopupWebLayout.values, map['webLayout']),
+      webSize: _enumByName(PopupSize.values, map['webSize']),
+      webContentLevel: webContentLevel,
+      webImage: PopupWebImage.tryParse(map['webImage']),
     );
   }
 
@@ -441,6 +727,7 @@ class PopupContent {
     'size': size.name,
     if (position != null) 'position': position!.name,
     if (image != null) 'image': image!.toJson(),
+    if (video != null) 'video': video!.toJson(),
     if (title != null) 'title': title,
     if (body != null) 'body': body,
     'buttons': buttons.map((b) => b.toJson()).toList(),
@@ -449,5 +736,12 @@ class PopupContent {
     if (autoDismissSec != null) 'autoDismissSec': autoDismissSec,
     if (mergeTags != null) 'mergeTags': mergeTags,
     if (delivery != null) 'delivery': delivery!.toJson(),
+    'fullscreenBackground': effectiveFullscreenBackground.name,
+    if (overlay != null) 'overlay': overlay!.toJson(),
+    'contentLevel': contentLevel.value,
+    if (webLayout != null) 'webLayout': webLayout!.name,
+    if (webSize != null) 'webSize': webSize!.name,
+    if (webContentLevel != null) 'webContentLevel': webContentLevel,
+    if (webImage != null) 'webImage': webImage!.toJson(),
   };
 }
