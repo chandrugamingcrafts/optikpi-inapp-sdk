@@ -7,6 +7,7 @@ import 'package:http/testing.dart';
 import 'package:optikpi_inapp/optikpi_inapp.dart';
 import 'package:optikpi_inapp/src/render/popup_image_cache.dart';
 import 'package:optikpi_inapp/src/render/popup_media.dart';
+import 'package:video_player/video_player.dart';
 
 import 'support/contract_fixtures.dart';
 
@@ -223,7 +224,7 @@ void main() {
     expect((gradient.end as Alignment).y, closeTo(1, 1e-6));
   });
 
-  testWidgets('fullscreenBackground color suppresses media and uses theme text colour', (
+  testWidgets('fullscreenBackground color suppresses media, skips default overlay, and uses theme text colour', (
     tester,
   ) async {
     final content =
@@ -245,14 +246,167 @@ void main() {
             'background': '#FFFFFF',
             'text': '#101828',
             'primary': '#7F56D9',
-            'overlayOpacity': 0.2,
+            'overlayOpacity': 1.0,
             'radius': 0,
           },
         })!;
     await _pumpPopup(tester, content);
     expect(find.byType(PopupMediaView), findsNothing);
+    expect(find.byKey(PopupKeys.mediaOverlay), findsNothing);
     final secondaryText = tester.widget<Text>(find.text('Secondary'));
     expect(secondaryText.style?.color, const Color(0xFF101828));
+  });
+
+  testWidgets('fullscreen without media skips default overlay unless overlay is explicitly supplied', (
+    tester,
+  ) async {
+    final withoutOverlay =
+        PopupContent.tryParse({
+          'version': 1,
+          'layout': 'fullscreen',
+          'size': 'lg',
+          'title': 'Plain fullscreen',
+          'theme': {'background': '#FFFFFF', 'text': '#101828', 'overlayOpacity': 1.0},
+        })!;
+    await _pumpPopup(tester, withoutOverlay);
+    expect(find.byKey(PopupKeys.mediaOverlay), findsNothing);
+
+    final withOverlay =
+        PopupContent.tryParse({
+          'version': 1,
+          'layout': 'fullscreen',
+          'size': 'lg',
+          'title': 'Tinted fullscreen',
+          'overlay': {'mode': 'solid', 'color': '#000000', 'opacity': 0.2},
+        })!;
+    await _pumpPopup(tester, withOverlay);
+    expect(find.byKey(PopupKeys.mediaOverlay), findsOneWidget);
+  });
+
+  testWidgets('media-backed fullscreen and modal preserve image tapAction including video fallback', (
+    tester,
+  ) async {
+    for (final layout in [PopupLayout.fullscreen, PopupLayout.modal]) {
+      VoidCallback? triggerError;
+      final content =
+          PopupContent.tryParse({
+            'version': 1,
+            'layout': layout.name,
+            'size': 'lg',
+            'image': {
+              'url': 'gradient:#101828,#7F56D9',
+              'tapAction': {'type': 'deeplink', 'value': 'app://promo'},
+            },
+            'video': {'url': 'https://cdn.example/clip.mp4', 'loop': true, 'muted': true},
+            'fullscreenBackground': 'image',
+            'contentLevel': 4,
+            'title': 'Tap me',
+            'buttons': [
+              {
+                'label': 'CTA',
+                'style': 'primary',
+                'action': {'type': 'dismiss'},
+              },
+            ],
+          })!;
+
+      final taps = await _pumpPopup(
+        tester,
+        content,
+        videoBuilder: (context, video, {posterUrl, required onError}) {
+          triggerError = onError;
+          return const ColoredBox(key: ValueKey('fake_video'), color: Colors.blue);
+        },
+      );
+
+      expect(find.byKey(PopupKeys.image), findsOneWidget);
+      // Tap upper media area (above bottom-aligned contentLevel 4 text/button).
+      final cardTopLeft = tester.getTopLeft(find.byKey(PopupKeys.card));
+      await tester.tapAt(cardTopLeft + const Offset(100, 100));
+      await tester.tap(find.byKey(PopupKeys.button(0)));
+      await tester.tap(find.byKey(PopupKeys.close));
+      expect(taps, ['image', 'button 0', 'close'], reason: '${layout.name} with video');
+
+      // After video error falls back to still image, image tap still fires.
+      taps.clear();
+      triggerError!();
+      await tester.pump();
+      expect(find.byType(PopupImageView), findsOneWidget);
+      await tester.tapAt(cardTopLeft + const Offset(100, 100));
+      expect(taps, ['image'], reason: '${layout.name} after video fallback');
+    }
+  });
+
+  testWidgets('PopupVideoPlayer keeps poster until first frame and falls back on startup timeout', (
+    tester,
+  ) async {
+    final cache = _fakeCache({'https://cdn.example/poster.png': _samplePngBytes});
+    await cache.load('https://cdn.example/poster.png');
+
+    late _FakeVideoPlayerController fakeController;
+    var errors = 0;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: PopupVideoPlayer(
+          video: const PopupVideo(url: 'https://cdn.example/clip.mp4'),
+          posterUrl: 'https://cdn.example/poster.png',
+          images: cache,
+          placeholder: Colors.white,
+          startupTimeout: const Duration(seconds: 5),
+          controllerFactory: (_) {
+            fakeController = _FakeVideoPlayerController();
+            return fakeController;
+          },
+          onError: () => errors++,
+        ),
+      ),
+    );
+    await tester.pump();
+
+    // Initialized and play() called, but position is still 0 (buffering): poster stays on top.
+    expect(fakeController.playCalls, 1);
+    expect(find.byType(PopupImageView), findsOneWidget);
+    expect(errors, 0);
+
+    // First frame arrives (playing, not buffering, position > 0): poster is removed.
+    fakeController.emitFirstFrame();
+    await tester.pump();
+    expect(find.byType(PopupImageView), findsNothing);
+    expect(errors, 0);
+
+    // Advance past startupTimeout: timer was cancelled, so no error fires.
+    await tester.pump(const Duration(seconds: 6));
+    expect(errors, 0);
+
+    // Second instance that stalls at position 0 triggers onError after startupTimeout.
+    var timeoutErrors = 0;
+    late _FakeVideoPlayerController stalledController;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: PopupVideoPlayer(
+          key: const ValueKey('stalled'),
+          video: const PopupVideo(url: 'https://cdn.example/stalled.mp4'),
+          posterUrl: 'https://cdn.example/poster.png',
+          images: cache,
+          placeholder: Colors.white,
+          startupTimeout: const Duration(seconds: 5),
+          controllerFactory: (_) {
+            stalledController = _FakeVideoPlayerController();
+            return stalledController;
+          },
+          onError: () => timeoutErrors++,
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.byType(PopupImageView), findsOneWidget);
+    expect(timeoutErrors, 0);
+
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pump();
+    expect(timeoutErrors, 1);
+    expect(stalledController.disposed, isTrue);
   });
 
   testWidgets('modal without media keeps theme text colour and omits PopupMediaView', (
@@ -285,4 +439,64 @@ void main() {
     final secondaryText = tester.widget<Text>(find.text('Dismiss'));
     expect(secondaryText.style?.color, const Color(0xFF101828));
   });
+}
+
+class _FakeVideoPlayerController extends ValueNotifier<VideoPlayerValue>
+    implements VideoPlayerController {
+  _FakeVideoPlayerController() : super(const VideoPlayerValue.uninitialized());
+
+  int playCalls = 0;
+  bool disposed = false;
+
+  @override
+  Future<void> initialize() async {
+    value = const VideoPlayerValue(
+      duration: Duration(seconds: 10),
+      size: Size(640, 360),
+      isInitialized: true,
+      isBuffering: true,
+    );
+  }
+
+  @override
+  Future<void> setVolume(double volume) async {
+    value = value.copyWith(volume: volume);
+  }
+
+  @override
+  Future<void> setLooping(bool looping) async {
+    value = value.copyWith(isLooping: looping);
+  }
+
+  @override
+  Future<void> play() async {
+    playCalls++;
+    value = value.copyWith(isPlaying: true);
+  }
+
+  @override
+  Future<void> pause() async {
+    value = value.copyWith(isPlaying: false);
+  }
+
+  void emitFirstFrame() {
+    value = value.copyWith(
+      isInitialized: true,
+      isPlaying: true,
+      isBuffering: false,
+      position: const Duration(milliseconds: 33),
+    );
+  }
+
+  @override
+  Future<void> dispose() async {
+    disposed = true;
+    super.dispose();
+  }
+
+  @override
+  int get playerId => VideoPlayerController.kUninitializedPlayerId;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

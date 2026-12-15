@@ -79,9 +79,10 @@ class PopupImageView extends StatelessWidget {
   }
 }
 
-/// Autoplaying, muted, looping MP4 video player backed by `video_player`. Shows [posterUrl]
-/// while initializing, disposes the controller on close, and invokes [onError] if initialization
-/// or playback fails so [PopupMediaView] can fall back to the still image.
+/// Autoplaying, muted, looping MP4 video player backed by `video_player`. Keeps [posterUrl]
+/// visible until playback produces its first frame, falls back via [onError] if initialization
+/// or playback fails or does not produce a frame within [startupTimeout], pauses when the app
+/// backgrounds, and disposes the controller on close.
 class PopupVideoPlayer extends StatefulWidget {
   const PopupVideoPlayer({
     super.key,
@@ -90,26 +91,37 @@ class PopupVideoPlayer extends StatefulWidget {
     this.images,
     required this.placeholder,
     required this.onError,
+    this.startupTimeout = defaultStartupTimeout,
+    this.controllerFactory,
   });
+
+  static const Duration defaultStartupTimeout = Duration(seconds: 5);
 
   final PopupVideo video;
   final String? posterUrl;
   final PopupImageCache? images;
   final Color placeholder;
   final VoidCallback onError;
+  final Duration startupTimeout;
+
+  /// Optional controller factory for tests; defaults to `VideoPlayerController.networkUrl`.
+  final VideoPlayerController Function(Uri uri)? controllerFactory;
 
   @override
   State<PopupVideoPlayer> createState() => _PopupVideoPlayerState();
 }
 
-class _PopupVideoPlayerState extends State<PopupVideoPlayer> {
+class _PopupVideoPlayerState extends State<PopupVideoPlayer> with WidgetsBindingObserver {
   VideoPlayerController? _controller;
+  Timer? _startupTimer;
   bool _initialized = false;
+  bool _hasFirstFrame = false;
   bool _failed = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _startController();
   }
 
@@ -119,18 +131,41 @@ class _PopupVideoPlayerState extends State<PopupVideoPlayer> {
     if (oldWidget.video.url != widget.video.url || oldWidget.video.loop != widget.video.loop) {
       _disposeController();
       _initialized = false;
+      _hasFirstFrame = false;
       _failed = false;
       _startController();
     }
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final controller = _controller;
+    if (controller == null || !_initialized || _failed) return;
+    switch (state) {
+      case AppLifecycleState.resumed:
+        if (!controller.value.isPlaying) {
+          unawaited(controller.play());
+        }
+      case AppLifecycleState.inactive:
+      case AppLifecycleState.hidden:
+      case AppLifecycleState.paused:
+      case AppLifecycleState.detached:
+        if (controller.value.isPlaying) {
+          unawaited(controller.pause());
+        }
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _disposeController();
     super.dispose();
   }
 
   void _disposeController() {
+    _startupTimer?.cancel();
+    _startupTimer = null;
     final controller = _controller;
     _controller = null;
     if (controller == null) return;
@@ -144,9 +179,14 @@ class _PopupVideoPlayerState extends State<PopupVideoPlayer> {
       _reportError('invalid video url: ${widget.video.url}');
       return;
     }
-    final controller = VideoPlayerController.networkUrl(uri);
+    final factory = widget.controllerFactory ?? VideoPlayerController.networkUrl;
+    final controller = factory(uri);
     _controller = controller;
     controller.addListener(_onControllerUpdate);
+    _startupTimer = Timer(widget.startupTimeout, () {
+      if (!mounted || _failed || _hasFirstFrame || !identical(_controller, controller)) return;
+      _reportError('video startup timed out: ${widget.video.url}');
+    });
     unawaited(_initAndPlay(controller));
   }
 
@@ -156,9 +196,13 @@ class _PopupVideoPlayerState extends State<PopupVideoPlayer> {
       if (!mounted || _failed || !identical(_controller, controller)) return;
       await controller.setVolume(0);
       await controller.setLooping(widget.video.loop);
+      if (!mounted || _failed || !identical(_controller, controller)) return;
+      // Mount the VideoPlayer texture behind the poster so the platform surface can deliver its
+      // first frame, while keeping the poster visible until playback actually advances.
+      setState(() => _initialized = true);
       await controller.play();
       if (mounted && !_failed && identical(_controller, controller)) {
-        setState(() => _initialized = true);
+        _checkFirstFrame(controller);
       }
     } catch (error) {
       if (!identical(_controller, controller)) return;
@@ -171,17 +215,36 @@ class _PopupVideoPlayerState extends State<PopupVideoPlayer> {
     if (controller == null || _failed) return;
     if (controller.value.hasError) {
       _reportError('video playback error: ${controller.value.errorDescription}');
+      return;
+    }
+    _checkFirstFrame(controller);
+  }
+
+  void _checkFirstFrame(VideoPlayerController controller) {
+    if (_hasFirstFrame || _failed) return;
+    final value = controller.value;
+    if (value.isInitialized &&
+        value.isPlaying &&
+        !value.isBuffering &&
+        value.position > Duration.zero) {
+      _startupTimer?.cancel();
+      _startupTimer = null;
+      if (mounted) {
+        setState(() => _hasFirstFrame = true);
+      }
     }
   }
 
   void _reportError(String message) {
     if (_failed) return;
     _failed = true;
+    _disposeController();
     inAppLog(message);
     if (!mounted) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) widget.onError();
     });
+    WidgetsBinding.instance.ensureVisualUpdate();
   }
 
   Widget _poster() {
@@ -208,13 +271,17 @@ class _PopupVideoPlayerState extends State<PopupVideoPlayer> {
     final size = controller.value.size;
     final width = size.width > 0 ? size.width : 16.0;
     final height = size.height > 0 ? size.height : 9.0;
-    return ClipRect(
+    final videoWidget = ClipRect(
       child: FittedBox(
         fit: BoxFit.cover,
         clipBehavior: Clip.hardEdge,
         child: SizedBox(width: width, height: height, child: VideoPlayer(controller)),
       ),
     );
+    if (!_hasFirstFrame) {
+      return Stack(fit: StackFit.expand, children: [videoWidget, _poster()]);
+    }
+    return videoWidget;
   }
 }
 

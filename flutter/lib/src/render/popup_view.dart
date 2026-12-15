@@ -327,14 +327,23 @@ class _Layout {
 
   // ---- layouts ------------------------------------------------------------------------------
 
+  Widget _wrapMediaTap(Widget child) {
+    if (content.image?.tapAction == null) return child;
+    return GestureDetector(
+      key: PopupKeys.image,
+      behavior: HitTestBehavior.opaque,
+      onTap: view.onImageTap,
+      child: Semantics(button: true, child: child),
+    );
+  }
+
   Widget _fullscreen() {
     final hasMedia = content.hasMediaBackground;
     final foreground = hasMedia ? _white : theme.text;
-    final overlayConfig = content.overlay ?? _defaultFullscreenOverlay;
+    final overlayConfig = content.overlay ?? (hasMedia ? _defaultFullscreenOverlay : null);
     final weights = _levelWeights(content.contentLevel);
 
-    return Stack(
-      key: PopupKeys.card,
+    final body = Stack(
       children: [
         Positioned.fill(child: ColoredBox(color: theme.background)),
         if (hasMedia)
@@ -348,13 +357,14 @@ class _Layout {
               videoKey: PopupKeys.video,
             ),
           ),
-        Positioned.fill(
-          child: PopupOverlayLayer(
-            key: PopupKeys.mediaOverlay,
-            overlay: overlayConfig,
-            fallbackOpacity: theme.overlayOpacity,
+        if (overlayConfig != null)
+          Positioned.fill(
+            child: PopupOverlayLayer(
+              key: PopupKeys.mediaOverlay,
+              overlay: overlayConfig,
+              fallbackOpacity: theme.overlayOpacity,
+            ),
           ),
-        ),
         Positioned.fill(
           child: DefaultTextStyle.merge(
             style: TextStyle(color: foreground),
@@ -384,6 +394,13 @@ class _Layout {
             ),
           ),
         ),
+      ],
+    );
+
+    return Stack(
+      key: PopupKeys.card,
+      children: [
+        Positioned.fill(child: hasMedia ? _wrapMediaTap(body) : body),
         _closeButton(dark: hasMedia || theme.isDarkBackground, top: insets.top, forceShow: true),
       ],
     );
@@ -682,7 +699,7 @@ class _Layout {
       final clampedMinHeight = math.min(minHeight, maxHeight);
       final weights = iab ? (top: 1, bottom: 0) : _levelWeights(content.contentLevel);
 
-      cardBody = Stack(
+      final mediaContent = Stack(
         children: [
           Positioned.fill(
             child: PopupMediaView(
@@ -732,6 +749,12 @@ class _Layout {
               },
             ),
           ),
+        ],
+      );
+
+      cardBody = Stack(
+        children: [
+          _wrapMediaTap(mediaContent),
           _closeButton(dark: true),
         ],
       );

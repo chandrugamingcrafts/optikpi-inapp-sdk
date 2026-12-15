@@ -131,6 +131,87 @@ void main() {
           })!;
       expect(withGradient.effectiveVideoPosterUrl, isNull);
     });
+
+    test('video defaults loop and muted to true and ignores blank url', () {
+      final parsed =
+          PopupContent.tryParse({
+            'layout': 'modal',
+            'video': {
+              'url': 'https://cdn.example/clip.mp4',
+              'posterUrl': 'https://cdn.example/poster.jpg',
+            },
+          })!;
+      expect(parsed.video?.url, 'https://cdn.example/clip.mp4');
+      expect(parsed.video?.posterUrl, 'https://cdn.example/poster.jpg');
+      expect(parsed.video?.loop, isTrue);
+      expect(parsed.video?.muted, isTrue);
+      expect(parsed.effectiveFullscreenBackground, PopupFullscreenBackground.image);
+
+      final blank = PopupContent.tryParse({
+        'layout': 'modal',
+        'video': {'url': '  ', 'muted': true},
+      })!;
+      expect(blank.video, isNull);
+    });
+
+    test('overlay parses gradient, clamps opacity, and drops invalid mode', () {
+      final parsed =
+          PopupContent.tryParse({
+            'layout': 'modal',
+            'overlay': {
+              'mode': 'gradient',
+              'color': 'rgba(0,0,0,0)',
+              'endColor': 'rgba(0,0,0,0.8)',
+              'css': 'linear-gradient(180deg, rgba(0,0,0,0) 0%, rgba(0,0,0,0.8) 100%)',
+              'opacity': 1.5,
+            },
+          })!;
+      expect(parsed.overlay?.mode, PopupOverlayMode.gradient);
+      expect(parsed.overlay?.color, const Color(0x00000000));
+      expect(parsed.overlay?.endColor, const Color(0xCC000000));
+      expect(parsed.overlay?.angle, 180);
+      expect(parsed.overlay?.opacity, 1.0);
+
+      final invalid = PopupContent.tryParse({
+        'layout': 'modal',
+        'overlay': {'mode': 'radial', 'color': '#000000'},
+      })!;
+      expect(invalid.overlay, isNull);
+    });
+
+    test('contentLevel and fullscreenBackground defaults and fallbacks', () {
+      expect(
+        PopupContent.tryParse({'layout': 'fullscreen', 'contentLevel': 2})!.contentLevel,
+        PopupContentLevel.level2,
+      );
+      expect(
+        PopupContent.tryParse({'layout': 'fullscreen', 'contentLevel': 9})!.contentLevel,
+        PopupContentLevel.level4,
+      );
+      expect(
+        PopupContent.tryParse({'layout': 'fullscreen', 'contentLevel': 'top'})!.contentLevel,
+        PopupContentLevel.level4,
+      );
+      expect(
+        PopupContent.tryParse({
+          'layout': 'fullscreen',
+          'image': {'url': 'https://cdn.example/bg.png'},
+        })!.effectiveFullscreenBackground,
+        PopupFullscreenBackground.image,
+      );
+      expect(
+        PopupContent.tryParse({'layout': 'fullscreen'})!.effectiveFullscreenBackground,
+        PopupFullscreenBackground.color,
+      );
+      expect(
+        PopupContent.tryParse({
+          'layout': 'fullscreen',
+          'image': {'url': 'https://cdn.example/bg.png'},
+          'fullscreenBackground': 'color',
+        })!.effectiveFullscreenBackground,
+        PopupFullscreenBackground.color,
+      );
+    });
   });
 
   group('contract/fixtures/fetch-response-cases.json', () {
