@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+Full-bleed media backgrounds, looping muted MP4 video, overlays, and vertical content levels for full-screen and modal pop-ups.
+- Added `PopupVideo`, `PopupOverlay`, `PopupFullscreenBackground`, `PopupContentLevel`, and lossless parse-only models for web-only fields (`webLayout`, `webSize`, `webContentLevel`, `webImage`, `buttons[].webAction`, `image.webTapAction`).
+- Added `PopupMediaView`, `PopupVideoPlayer` (backed by `video_player`, muted, looping, autoplaying, with automatic fallback to the still image on error), and `PopupOverlayLayer` (solid or linear gradient from structured fields).
+- Replaced the split full-screen layout with a full-bleed media/overlay layout positioned by `contentLevel`, and updated media-backed modals to sit over full-bleed media + overlay with light secondary button contrast.
+
 ## 0.3.1
 
 Fix: a pop-up with an image URL never showed, and nothing showed after it until the app restarted.
