@@ -217,8 +217,12 @@ class _PopupVideoPlayerState extends State<PopupVideoPlayer> with WidgetsBinding
       _reportError('invalid video url: ${widget.video.url}');
       return;
     }
-    final factory = widget.controllerFactory ?? VideoPlayerController.networkUrl;
-    final controller = factory(uri);
+    final controller =
+        widget.controllerFactory?.call(uri) ??
+        VideoPlayerController.networkUrl(
+          uri,
+          videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
+        );
     _controller = controller;
     controller.addListener(_onControllerUpdate);
     if (_isForeground) {
