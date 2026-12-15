@@ -22,9 +22,11 @@
           "description": "An image URL. `gradient:#RRGGBB,#RRGGBB` is a placeholder the builder's starter templates use; SDKs draw it as a gradient."
         },
         "alt": { "type": "string" },
-        "tapAction": { "$ref": "#/$defs/action" }
+        "tapAction": { "$ref": "#/$defs/action" },
+        "webTapAction": { "$ref": "#/$defs/webTapAction" }
       }
     },
+    "video": { "$ref": "#/$defs/video" },
     "title": { "type": "string", "description": "Merge tags are filled by the server before delivery." },
     "body": { "type": "string", "description": "Merge tags are filled by the server before delivery." },
     "buttons": {
@@ -36,7 +38,8 @@
         "properties": {
           "label": { "type": "string" },
           "style": { "enum": ["primary", "secondary"] },
-          "action": { "$ref": "#/$defs/action" }
+          "action": { "$ref": "#/$defs/action" },
+          "webAction": { "$ref": "#/$defs/webAction" }
         }
       }
     },
@@ -76,11 +79,41 @@
           "required": ["value", "unit"],
           "properties": {
             "value": { "type": "number" },
-            "unit": { "enum": ["hours", "days"] }
+            "unit": { "enum": ["minutes", "hours", "days"] }
           }
         },
         "customEndsAt": { "type": "string" },
         "timeZone": { "type": "string" }
+      }
+    },
+    "fullscreenBackground": {
+      "enum": ["image", "color"],
+      "description": "Whether a fullscreen or media-backed modal background uses media (`image` / `video`) or solid `theme.background`. Defaults to `image` when `image.url` or `video.url` is set, else `color`."
+    },
+    "overlay": { "$ref": "#/$defs/overlay" },
+    "contentLevel": {
+      "enum": [1, 2, 3, 4],
+      "description": "Vertical content placement from top (1) to bottom (4). Defaults to 4."
+    },
+    "webLayout": {
+      "enum": ["modal", "imageOnly"],
+      "description": "Web SDK only: layout configured separately from native mobile SDKs. Mobile SDKs parse and ignore for rendering."
+    },
+    "webSize": {
+      "enum": ["sm", "md", "lg", "iab_300x250", "iab_320x50"],
+      "description": "Web SDK only: modal size configured separately from native mobile SDKs. Mobile SDKs parse and ignore for rendering."
+    },
+    "webContentLevel": {
+      "enum": [1, 2],
+      "description": "Web SDK only: modal content placement (1 = top, 2 = bottom). Mobile SDKs parse and ignore for rendering."
+    },
+    "webImage": {
+      "type": "object",
+      "required": ["url"],
+      "description": "Web SDK only: landscape background image. Mobile SDKs parse and ignore for rendering.",
+      "properties": {
+        "url": { "type": "string" },
+        "alt": { "type": "string" }
       }
     }
   },
@@ -163,6 +196,50 @@
       "type": "string",
       "pattern": "^#([0-9A-Fa-f]{3}|[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$",
       "description": "#RGB, #RRGGBB or #RRGGBBAA."
+    },
+    "video": {
+      "type": "object",
+      "required": ["url", "muted"],
+      "description": "Optional looping muted MP4 video; `image` stays required as the fallback.",
+      "properties": {
+        "url": { "type": "string" },
+        "posterUrl": { "type": "string" },
+        "loop": { "type": "boolean", "default": true },
+        "muted": { "const": true }
+      }
+    },
+    "overlay": {
+      "type": "object",
+      "required": ["mode", "color"],
+      "description": "Solid or linear-gradient overlay rendered above the background media. Native SDKs prefer the structured fields; `css` is a web-generated string.",
+      "properties": {
+        "mode": { "enum": ["solid", "gradient"] },
+        "color": { "type": "string" },
+        "endColor": { "type": "string" },
+        "angle": { "type": "number", "default": 180 },
+        "css": { "type": "string" },
+        "opacity": { "type": "number", "minimum": 0, "maximum": 1 }
+      }
+    },
+    "webAction": {
+      "type": "object",
+      "required": ["type"],
+      "description": "Web SDK only: button action configured separately from mobile.",
+      "properties": {
+        "type": { "enum": ["url", "dismiss"] },
+        "value": { "type": "string" },
+        "openInNewTab": { "type": "boolean" }
+      }
+    },
+    "webTapAction": {
+      "type": "object",
+      "required": ["type"],
+      "description": "Web SDK only: image tap action configured separately from mobile.",
+      "properties": {
+        "type": { "const": "url" },
+        "value": { "type": "string" },
+        "openInNewTab": { "type": "boolean" }
+      }
     }
   }
 }
