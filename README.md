@@ -14,7 +14,7 @@ same everywhere.
 | Flutter (Android, iOS and other Flutter targets) | [`flutter/`](flutter/) | Available | `optikpi_inapp` |
 | Java Android | [`java-android/`](java-android/) | Available | `optikpi_inapp` |
 | React Native | `react-native/` | Planned | |
-| Web JS | `js/` | Planned | |
+| Web JS | [`js/`](js/) | Available | `optikpi-inapp` |
 
 ## What's in the repo
 
