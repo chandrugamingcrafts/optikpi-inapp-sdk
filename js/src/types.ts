@@ -1,0 +1,211 @@
+export type PopupLayout =
+  | 'modal'
+  | 'fullscreen'
+  | 'bottomSheet'
+  | 'banner'
+  | 'toast'
+  | 'imageOnly';
+
+export type PopupSize = 'sm' | 'md' | 'lg' | 'iab_300x250' | 'iab_320x50';
+
+export type WebModalSize = 'sm' | 'md' | 'lg';
+
+export type PopupPosition = 'top' | 'bottom' | 'center' | 'topRight' | 'bottomRight';
+
+export type PopupFullscreenBackground = 'image' | 'color';
+
+export type PopupContentLevel = 1 | 2 | 3 | 4;
+
+export type WebContentLevel = 1 | 2;
+
+export const WEB_POPUP_LAYOUTS: readonly ['modal'] = ['modal'];
+
+export const WEB_MODAL_SIZES: readonly WebModalSize[] = ['sm', 'md', 'lg'];
+
+export type PopupCustomDataEntry = {
+  key: string;
+  value: string;
+};
+
+export type PopupAction = {
+  type: 'deeplink' | 'url' | 'dismiss' | 'custom';
+  value?: string;
+  customData?: PopupCustomDataEntry[];
+};
+
+export type PopupWebAction = {
+  type: 'url' | 'dismiss';
+  value?: string;
+  openInNewTab?: boolean;
+};
+
+export type PopupWebTapAction = {
+  type: 'url';
+  value: string;
+  openInNewTab?: boolean;
+};
+
+export type PopupButtonStyle = 'primary' | 'secondary';
+
+export type PopupButton = {
+  label: string;
+  style: PopupButtonStyle;
+  action: PopupAction;
+  webAction?: PopupWebAction;
+};
+
+export type PopupImage = {
+  url: string;
+  alt?: string;
+  tapAction?: PopupAction;
+  webTapAction?: PopupWebTapAction;
+};
+
+export type PopupWebImage = {
+  url: string;
+  alt?: string;
+};
+
+export type PopupVideo = {
+  url: string;
+  posterUrl?: string;
+  loop: boolean;
+  muted: true;
+};
+
+export type PopupOverlay = {
+  mode?: 'solid' | 'gradient';
+  color?: string;
+  endColor?: string;
+  angle?: number;
+  css?: string;
+  opacity?: number;
+};
+
+export type PopupClosePosition = 'topRight' | 'topLeft';
+
+export type PopupClose = {
+  show: boolean;
+  position: PopupClosePosition;
+  tapOutsideToClose: boolean;
+};
+
+export type PopupTheme = {
+  background: string;
+  text: string;
+  primary: string;
+  overlayOpacity: number;
+  radius: number;
+};
+
+export type PopupDelivery = {
+  availableFor: {
+    value: number;
+    unit: 'minutes' | 'hours' | 'days';
+  };
+  customEndsAt?: string;
+  timeZone?: string;
+};
+
+export type PopupContent = {
+  version: 1;
+  layout: PopupLayout;
+  size: PopupSize;
+  position?: PopupPosition;
+  image?: PopupImage;
+  video?: PopupVideo;
+  title?: string;
+  body?: string;
+  buttons: PopupButton[];
+  close: PopupClose;
+  theme: PopupTheme;
+  autoDismissSec?: number;
+  mergeTags?: string[];
+  delivery?: PopupDelivery;
+  fullscreenBackground?: PopupFullscreenBackground;
+  overlay?: PopupOverlay;
+  contentLevel?: PopupContentLevel;
+  webLayout?: 'modal' | 'imageOnly';
+  webSize?: PopupSize;
+  webContentLevel?: WebContentLevel;
+  webImage?: PopupWebImage;
+};
+
+export type InAppPopup = {
+  id: string;
+  trackingId: string;
+  campaignId?: string;
+  createdAt: Date;
+  expiresAt?: Date;
+  content: PopupContent;
+};
+
+export type PopupFetchResult = {
+  popups: InAppPopup[];
+  nextCheckAfterSec: number | null;
+};
+
+export type PopupEventType = 'impression' | 'click' | 'dismiss';
+
+export type PopupEvent = {
+  trackingId: string;
+  type: PopupEventType;
+  at: string;
+  buttonIndex?: number;
+};
+
+export type PlayerTokenClaims = {
+  playerId: string;
+  workspaceId: string;
+};
+
+export type RequestContext = {
+  apiKey: string;
+  playerToken: string;
+  baseUrl: string;
+  workspaceId: string;
+  playerId: string;
+};
+
+export type ResolvedWebAction =
+  | { type: 'url'; value: string; openInNewTab: boolean }
+  | { type: 'custom'; customData: Record<string, string> }
+  | { type: 'dismiss' };
+
+export type ResolvedWebOverlay = {
+  background: string;
+  opacity: number;
+};
+
+export type ResolvedWebPopup = {
+  layout: 'modal';
+  size: WebModalSize;
+  contentLevel: WebContentLevel;
+  title?: string;
+  body?: string;
+  image?: PopupWebImage;
+  video?: PopupVideo;
+  showMedia: boolean;
+  overlay: ResolvedWebOverlay | null;
+  buttons: Array<{
+    label: string;
+    style: PopupButtonStyle;
+    action: ResolvedWebAction;
+  }>;
+  imageTapAction: { type: 'url'; value: string; openInNewTab: boolean } | null;
+  close: PopupClose;
+  theme: PopupTheme;
+};
+
+export type OptikpiActionEvent = {
+  customData: Record<string, string>;
+};
+
+export type OptikpiInitOptions = {
+  apiKey: string;
+  playerToken: string;
+  baseUrl: string;
+  onAction?: (event: OptikpiActionEvent) => void;
+  debug?: boolean;
+  fetch?: typeof globalThis.fetch;
+};

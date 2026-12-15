@@ -1,0 +1,358 @@
+import { clampNextCheckAfterSec, DEFAULT_NEXT_CHECK_SEC, PopupClient, PopupHttpError } from './client';
+import { logDebug, logWarn, setDebugEnabled } from './log';
+import { parsePopupContent, resolveWebPopup } from './parser';
+import { readPlayerTokenClaims } from './playerToken';
+import { renderModalPopup, type ModalHandle } from './renderer';
+import { EventQueue, ShownStore, type StorageAdapter } from './storage';
+import type {
+  InAppPopup,
+  OptikpiActionEvent,
+  OptikpiInitOptions,
+  PopupEvent,
+  RequestContext,
+  ResolvedWebAction
+} from './types';
+
+export type SdkInternalDeps = {
+  storage?: StorageAdapter;
+  document?: Document;
+  window?: Window;
+  now?: () => number;
+};
+
+export class OptikpiInAppController {
+  private readonly shownStore: ShownStore;
+  private readonly eventQueue: EventQueue;
+  private readonly doc: Document;
+  private readonly win: Window;
+  private readonly now: () => number;
+
+  private client: PopupClient | null = null;
+  private context: RequestContext | null = null;
+  private onAction?: (event: OptikpiActionEvent) => void;
+  private authPaused = false;
+  private lastFetchAtMs = 0;
+  private nextCheckAfterSec = DEFAULT_NEXT_CHECK_SEC;
+  private activeModal: ModalHandle | null = null;
+  private listenersAttached = false;
+
+  constructor(deps?: SdkInternalDeps) {
+    this.shownStore = new ShownStore(deps?.storage);
+    this.eventQueue = new EventQueue({ storage: deps?.storage });
+    this.doc = deps?.document ?? globalThis.document;
+    this.win = deps?.window ?? globalThis.window;
+    this.now = deps?.now ?? (() => Date.now());
+  }
+
+  private readonly handleVisibilityChange = (): void => {
+    if (!this.context || !this.client || this.authPaused) return;
+    if (this.doc.visibilityState === 'hidden') {
+      void this.flushEvents({ keepalive: true });
+    } else if (this.doc.visibilityState === 'visible') {
+      void this.fetchAndShowIfDue();
+    }
+  };
+
+  private readonly handlePageHide = (): void => {
+    if (!this.context || !this.client || this.authPaused) return;
+    void this.flushEvents({ keepalive: true });
+  };
+
+  private attachLifecycleListeners(): void {
+    if (this.listenersAttached) return;
+    this.doc?.addEventListener?.('visibilitychange', this.handleVisibilityChange);
+    this.win?.addEventListener?.('pagehide', this.handlePageHide);
+    this.listenersAttached = true;
+  }
+
+  private detachLifecycleListeners(): void {
+    if (!this.listenersAttached) return;
+    this.doc?.removeEventListener?.('visibilitychange', this.handleVisibilityChange);
+    this.win?.removeEventListener?.('pagehide', this.handlePageHide);
+    this.listenersAttached = false;
+  }
+
+  async init(options: OptikpiInitOptions): Promise<void> {
+    if (typeof options.debug === 'boolean') {
+      setDebugEnabled(options.debug);
+    }
+
+    this.closeActiveModal();
+    this.onAction = options.onAction;
+    this.client = new PopupClient(options.fetch);
+    this.authPaused = false;
+    this.lastFetchAtMs = 0;
+    this.nextCheckAfterSec = DEFAULT_NEXT_CHECK_SEC;
+
+    if (!options.apiKey || !options.baseUrl) {
+      logWarn('init requires non-empty apiKey and baseUrl');
+      this.context = null;
+      return;
+    }
+
+    const claims = readPlayerTokenClaims(options.playerToken);
+    if (!claims) {
+      logWarn('could not read sub/wid from playerToken; skipping fetch');
+      this.context = null;
+      return;
+    }
+
+    this.context = {
+      apiKey: options.apiKey,
+      playerToken: options.playerToken,
+      baseUrl: options.baseUrl,
+      workspaceId: claims.workspaceId,
+      playerId: claims.playerId
+    };
+
+    this.attachLifecycleListeners();
+
+    await this.flushEvents();
+    if (this.authPaused) return;
+    await this.fetchAndShow();
+  }
+
+  async setPlayerToken(playerToken: string): Promise<void> {
+    if (!this.context || !this.client) {
+      logWarn('setPlayerToken called before init');
+      return;
+    }
+
+    const claims = readPlayerTokenClaims(playerToken);
+    if (!claims) {
+      logWarn('could not read sub/wid from playerToken; pausing fetch');
+      this.authPaused = true;
+      return;
+    }
+
+    const playerChanged =
+      claims.playerId !== this.context.playerId || claims.workspaceId !== this.context.workspaceId;
+
+    this.context = {
+      ...this.context,
+      playerToken,
+      playerId: claims.playerId,
+      workspaceId: claims.workspaceId
+    };
+    this.authPaused = false;
+    if (playerChanged) {
+      this.closeActiveModal();
+      this.lastFetchAtMs = 0;
+    }
+
+    await this.flushEvents();
+    if (this.authPaused) return;
+    await this.fetchAndShow();
+  }
+
+  logout(): void {
+    this.closeActiveModal();
+    this.eventQueue.cancelScheduledFlush();
+    this.detachLifecycleListeners();
+    this.context = null;
+    this.authPaused = false;
+    this.lastFetchAtMs = 0;
+    logDebug('logged out');
+  }
+
+  showTest(rawContent: unknown): ModalHandle | null {
+    const content = parsePopupContent(rawContent);
+    if (!content) {
+      logWarn('showTest: invalid PopupContent');
+      return null;
+    }
+    this.closeActiveModal();
+    const resolved = resolveWebPopup(content);
+    const handle = renderModalPopup(
+      resolved,
+      {
+        onButtonClick: (_index, action) => {
+          this.closeActiveModal();
+          this.executeAction(action);
+        },
+        onImageTap: (tapAction) => {
+          this.closeActiveModal();
+          this.openUrl(tapAction.value, tapAction.openInNewTab);
+        },
+        onDismiss: () => {
+          this.closeActiveModal();
+        }
+      },
+      this.doc
+    );
+    this.activeModal = handle;
+    return handle;
+  }
+
+  setDebug(enabled: boolean): void {
+    setDebugEnabled(enabled);
+  }
+
+  private closeActiveModal(): void {
+    if (this.activeModal) {
+      this.activeModal.destroy();
+      this.activeModal = null;
+    }
+  }
+
+  private async fetchAndShowIfDue(): Promise<void> {
+    if (!this.context || !this.client || this.authPaused) return;
+    const elapsedSec = (this.now() - this.lastFetchAtMs) / 1000;
+    if (this.lastFetchAtMs > 0 && elapsedSec < this.nextCheckAfterSec) {
+      return;
+    }
+    await this.fetchAndShow();
+  }
+
+  private async fetchAndShow(): Promise<void> {
+    if (!this.context || !this.client || this.authPaused) return;
+    const currentContext = this.context;
+    this.lastFetchAtMs = this.now();
+
+    try {
+      const result = await this.client.fetchPopups(currentContext);
+      // Guard against logout or player switch mid-flight
+      if (this.context !== currentContext) return;
+
+      this.nextCheckAfterSec = clampNextCheckAfterSec(result.nextCheckAfterSec);
+      await this.flushEvents();
+      if (this.authPaused || this.context !== currentContext) return;
+
+      const candidate = this.selectNextPopup(result.popups);
+      if (candidate) {
+        this.presentPopup(candidate, currentContext);
+      }
+    } catch (error) {
+      if (error instanceof PopupHttpError && error.isAuthFailure) {
+        this.authPaused = true;
+        logWarn(`fetch refused with ${error.status}; pausing until new playerToken`);
+        return;
+      }
+      logDebug('fetch failed silently', error);
+    }
+  }
+
+  private selectNextPopup(popups: InAppPopup[]): InAppPopup | null {
+    const nowMs = this.now();
+    const eligible = popups.filter((popup) => {
+      if (this.shownStore.has(popup.id)) return false;
+      if (popup.expiresAt && popup.expiresAt.getTime() <= nowMs) return false;
+      return true;
+    });
+    if (eligible.length === 0) return null;
+    eligible.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+    return eligible[0] ?? null;
+  }
+
+  private presentPopup(popup: InAppPopup, context: RequestContext): void {
+    this.closeActiveModal();
+    const resolved = resolveWebPopup(popup.content);
+
+    const handle = renderModalPopup(
+      resolved,
+      {
+        onButtonClick: (buttonIndex, action) => {
+          this.closeActiveModal();
+          this.trackEvent(
+            {
+              trackingId: popup.trackingId,
+              type: 'click',
+              at: new Date(this.now()).toISOString(),
+              buttonIndex
+            },
+            context
+          );
+          this.executeAction(action);
+        },
+        onImageTap: (tapAction) => {
+          this.closeActiveModal();
+          this.trackEvent(
+            {
+              trackingId: popup.trackingId,
+              type: 'click',
+              at: new Date(this.now()).toISOString()
+            },
+            context
+          );
+          this.openUrl(tapAction.value, tapAction.openInNewTab);
+        },
+        onDismiss: () => {
+          this.closeActiveModal();
+          this.trackEvent(
+            {
+              trackingId: popup.trackingId,
+              type: 'dismiss',
+              at: new Date(this.now()).toISOString()
+            },
+            context
+          );
+        }
+      },
+      this.doc
+    );
+
+    this.activeModal = handle;
+    this.shownStore.markShown(popup.id);
+    this.trackEvent(
+      {
+        trackingId: popup.trackingId,
+        type: 'impression',
+        at: new Date(this.now()).toISOString()
+      },
+      context
+    );
+  }
+
+  private trackEvent(event: PopupEvent, context: RequestContext): void {
+    const enqueued = this.eventQueue.enqueue(event, {
+      workspaceId: context.workspaceId,
+      playerId: context.playerId
+    });
+    if (enqueued && this.client && !this.authPaused) {
+      this.eventQueue.scheduleFlush(this.client, context, () => {
+        this.authPaused = true;
+      });
+    }
+  }
+
+  private async flushEvents(options?: { keepalive?: boolean }): Promise<void> {
+    if (!this.context || !this.client || this.authPaused) return;
+    try {
+      await this.eventQueue.flush(this.client, this.context, options);
+    } catch (error) {
+      if (error instanceof PopupHttpError && error.isAuthFailure) {
+        this.authPaused = true;
+        logWarn(`event ingest refused with ${error.status}; pausing until new playerToken`);
+      }
+    }
+  }
+
+  private executeAction(action: ResolvedWebAction): void {
+    if (action.type === 'url') {
+      this.openUrl(action.value, action.openInNewTab);
+      return;
+    }
+    if (action.type === 'custom') {
+      this.onAction?.({ customData: action.customData });
+    }
+  }
+
+  private openUrl(url: string, openInNewTab: boolean): void {
+    if (!url) return;
+    if (openInNewTab) {
+      this.win.open(url, '_blank', 'noopener,noreferrer');
+    } else {
+      this.win.open(url, '_self');
+    }
+  }
+}
+
+const defaultController = new OptikpiInAppController();
+
+export const OptikpiInApp = {
+  init: (options: OptikpiInitOptions) => defaultController.init(options),
+  setPlayerToken: (playerToken: string) => defaultController.setPlayerToken(playerToken),
+  logout: () => defaultController.logout(),
+  showTest: (content: unknown) => defaultController.showTest(content),
+  setDebug: (enabled: boolean) => defaultController.setDebug(enabled)
+};

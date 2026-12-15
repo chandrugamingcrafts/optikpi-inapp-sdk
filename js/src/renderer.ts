@@ -1,0 +1,422 @@
+import { parsePopupColor } from './parser';
+import type { ResolvedWebAction, ResolvedWebPopup } from './types';
+
+export type ModalRenderCallbacks = {
+  onButtonClick: (buttonIndex: number, action: ResolvedWebAction) => void;
+  onImageTap: (action: { type: 'url'; value: string; openInNewTab: boolean }) => void;
+  onDismiss: () => void;
+};
+
+export type ModalHandle = {
+  host: HTMLElement;
+  shadowRoot: ShadowRoot;
+  destroy: () => void;
+};
+
+const MODAL_WIDTH_PX: Record<ResolvedWebPopup['size'], number> = {
+  sm: 320,
+  md: 400,
+  lg: 520
+};
+
+const MODAL_MIN_HEIGHT_PX: Record<ResolvedWebPopup['size'], number> = {
+  sm: 200,
+  md: 280,
+  lg: 360
+};
+
+function isDarkHex(hex: string): boolean {
+  const clean = hex.replace('#', '');
+  if (clean.length < 6) return false;
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  return r * 0.299 + g * 0.587 + b * 0.114 < 140;
+}
+
+function buildGradientBackground(url: string): string {
+  const parts = url.slice('gradient:'.length).split(',');
+  const fallback = '#98A2B3';
+  const from = parsePopupColor(parts[0]) ?? fallback;
+  const to = parsePopupColor(parts[1]) ?? from;
+  return `linear-gradient(135deg, ${from}, ${to})`;
+}
+
+function createStillImageElement(
+  doc: Document,
+  image: { url: string; alt?: string }
+): HTMLElement {
+  if (image.url.startsWith('gradient:')) {
+    const div = doc.createElement('div');
+    div.setAttribute('role', 'img');
+    if (image.alt) {
+      div.setAttribute('aria-label', image.alt);
+    }
+    div.setAttribute('data-testid', 'optikpi-image');
+    div.className = 'optikpi-media';
+    div.style.background = buildGradientBackground(image.url);
+    return div;
+  }
+
+  const img = doc.createElement('img');
+  img.src = image.url;
+  img.alt = image.alt ?? '';
+  img.setAttribute('data-testid', 'optikpi-image');
+  img.className = 'optikpi-media';
+  return img;
+}
+
+function createCloseIconSvg(doc: Document): SVGSVGElement {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = doc.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 20 20');
+  svg.setAttribute('width', '16');
+  svg.setAttribute('height', '16');
+  svg.setAttribute('fill', 'currentColor');
+  svg.setAttribute('aria-hidden', 'true');
+  const path = doc.createElementNS(ns, 'path');
+  path.setAttribute(
+    'd',
+    'M6.28 5.22a.75.75 0 0 0-1.06 1.06L8.94 10l-3.72 3.72a.75.75 0 1 0 1.06 1.06L10 11.06l3.72 3.72a.75.75 0 1 0 1.06-1.06L11.06 10l3.72-3.72a.75.75 0 0 0-1.06-1.06L10 8.94 6.28 5.22Z'
+  );
+  svg.appendChild(path);
+  return svg;
+}
+
+const SHADOW_STYLES = `
+:host {
+  all: initial;
+  position: fixed;
+  inset: 0;
+  z-index: 2147483647;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+.optikpi-backdrop {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+.optikpi-modal {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  max-width: calc(100vw - 32px);
+  max-height: calc(100vh - 32px);
+  box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.35);
+}
+.optikpi-media {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
+  display: block;
+}
+.optikpi-media-tappable {
+  cursor: pointer;
+}
+.optikpi-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.optikpi-close {
+  position: absolute;
+  top: 8px;
+  z-index: 20;
+  width: 28px;
+  height: 28px;
+  border-radius: 9999px;
+  border: none;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: opacity 150ms ease;
+}
+.optikpi-close:hover {
+  opacity: 0.85;
+}
+.optikpi-close-right {
+  right: 8px;
+}
+.optikpi-close-left {
+  left: 8px;
+}
+.optikpi-content {
+  position: relative;
+  z-index: 10;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  padding: 40px 20px 20px;
+  overflow-y: auto;
+  pointer-events: none;
+}
+.optikpi-content-inner {
+  pointer-events: auto;
+}
+.optikpi-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.optikpi-body {
+  margin: 6px 0 0;
+  font-size: 14px;
+  line-height: 1.5;
+  opacity: 0.85;
+}
+.optikpi-buttons {
+  margin-top: 16px;
+  display: flex;
+  flex-direction: row;
+  justify-content: center;
+  gap: 12px;
+}
+.optikpi-button {
+  appearance: none;
+  border-radius: 8px;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.25;
+  padding: 10px 16px;
+  cursor: pointer;
+  text-align: center;
+  white-space: nowrap;
+  transition: opacity 150ms ease;
+}
+.optikpi-button:hover {
+  opacity: 0.9;
+}
+.optikpi-button-single {
+  min-width: 160px;
+  padding: 10px 24px;
+}
+.optikpi-button-multi {
+  flex: 1;
+}
+`;
+
+export function renderModalPopup(
+  popup: ResolvedWebPopup,
+  callbacks: ModalRenderCallbacks,
+  doc: Document = globalThis.document
+): ModalHandle {
+  const host = doc.createElement('div');
+  host.setAttribute('data-optikpi-inapp-host', '');
+  const shadowRoot = host.attachShadow({ mode: 'open' });
+
+  const style = doc.createElement('style');
+  style.textContent = SHADOW_STYLES;
+  shadowRoot.appendChild(style);
+
+  const backdrop = doc.createElement('div');
+  backdrop.className = 'optikpi-backdrop';
+  backdrop.setAttribute('data-testid', 'optikpi-backdrop');
+  backdrop.style.background = `rgba(0, 0, 0, ${popup.theme.overlayOpacity})`;
+
+  const modal = doc.createElement('div');
+  modal.className = 'optikpi-modal';
+  modal.setAttribute('role', 'dialog');
+  modal.setAttribute('aria-modal', 'true');
+  modal.setAttribute('data-testid', 'optikpi-modal');
+  modal.setAttribute('data-size', popup.size);
+  modal.setAttribute('data-content-level', String(popup.contentLevel));
+
+  const foregroundColor = popup.showMedia ? '#FFFFFF' : popup.theme.text;
+  modal.style.background = popup.theme.background;
+  modal.style.color = foregroundColor;
+  modal.style.width = `${MODAL_WIDTH_PX[popup.size]}px`;
+  modal.style.minHeight = `${MODAL_MIN_HEIGHT_PX[popup.size]}px`;
+  modal.style.borderRadius = `${popup.theme.radius}px`;
+
+  let destroyed = false;
+
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.key === 'Escape' && !destroyed) {
+      event.preventDefault();
+      callbacks.onDismiss();
+    }
+  };
+
+  const destroy = () => {
+    if (destroyed) return;
+    destroyed = true;
+    doc.removeEventListener('keydown', onKeyDown);
+    host.remove();
+  };
+
+  backdrop.addEventListener('click', (event) => {
+    if (event.target === backdrop && popup.close.tapOutsideToClose) {
+      callbacks.onDismiss();
+    }
+  });
+
+  // Media background (MP4 video with fallback to still image, or still image / gradient)
+  if (popup.showMedia) {
+    const attachTap = (el: HTMLElement) => {
+      if (!popup.imageTapAction) return;
+      const tapAction = popup.imageTapAction;
+      el.classList.add('optikpi-media-tappable');
+      el.addEventListener('click', (event) => {
+        event.stopPropagation();
+        callbacks.onImageTap(tapAction);
+      });
+    };
+
+    if (popup.video?.url) {
+      const videoEl = doc.createElement('video');
+      videoEl.src = popup.video.url;
+      const posterUrl =
+        popup.video.posterUrl ||
+        (popup.image?.url && !popup.image.url.startsWith('gradient:')
+          ? popup.image.url
+          : undefined);
+      if (posterUrl) {
+        videoEl.poster = posterUrl;
+      }
+      videoEl.autoplay = true;
+      videoEl.muted = true;
+      videoEl.loop = popup.video.loop;
+      videoEl.playsInline = true;
+      videoEl.setAttribute('autoplay', '');
+      videoEl.setAttribute('muted', '');
+      if (popup.video.loop) {
+        videoEl.setAttribute('loop', '');
+      }
+      videoEl.setAttribute('playsinline', '');
+      videoEl.setAttribute('data-testid', 'optikpi-video');
+      videoEl.className = 'optikpi-media';
+      attachTap(videoEl);
+
+      videoEl.addEventListener('error', () => {
+        if (!videoEl.isConnected) return;
+        if (popup.image?.url) {
+          const fallbackEl = createStillImageElement(doc, popup.image);
+          attachTap(fallbackEl);
+          videoEl.replaceWith(fallbackEl);
+        } else {
+          videoEl.remove();
+        }
+      });
+
+      modal.appendChild(videoEl);
+    } else if (popup.image?.url) {
+      const imgEl = createStillImageElement(doc, popup.image);
+      attachTap(imgEl);
+      modal.appendChild(imgEl);
+    }
+  }
+
+  // Media overlay
+  if (popup.overlay) {
+    const overlayEl = doc.createElement('div');
+    overlayEl.className = 'optikpi-overlay';
+    overlayEl.setAttribute('data-testid', 'optikpi-overlay');
+    overlayEl.style.background = popup.overlay.background;
+    overlayEl.style.opacity = String(popup.overlay.opacity);
+    modal.appendChild(overlayEl);
+  }
+
+  // Close button
+  if (popup.close.show) {
+    const closeBtn = doc.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.setAttribute('aria-label', 'Close');
+    closeBtn.setAttribute('data-testid', 'optikpi-close');
+    const darkSurface = popup.showMedia || isDarkHex(popup.theme.background);
+    closeBtn.className = `optikpi-close ${
+      popup.close.position === 'topLeft' ? 'optikpi-close-left' : 'optikpi-close-right'
+    }`;
+    closeBtn.style.background = darkSurface ? 'rgba(0, 0, 0, 0.4)' : 'rgba(255, 255, 255, 0.85)';
+    closeBtn.style.color = darkSurface ? '#FFFFFF' : '#374151';
+    closeBtn.appendChild(createCloseIconSvg(doc));
+    closeBtn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      callbacks.onDismiss();
+    });
+    modal.appendChild(closeBtn);
+  }
+
+  // Content area (webContentLevel: 1 = top, 2 = bottom)
+  const contentEl = doc.createElement('div');
+  contentEl.className = 'optikpi-content';
+  contentEl.setAttribute('data-testid', 'optikpi-content');
+  contentEl.style.justifyContent = popup.contentLevel === 1 ? 'flex-start' : 'flex-end';
+
+  const contentInner = doc.createElement('div');
+  contentInner.className = 'optikpi-content-inner';
+
+  if (popup.title) {
+    const titleEl = doc.createElement('h2');
+    titleEl.className = 'optikpi-title';
+    titleEl.setAttribute('data-testid', 'optikpi-title');
+    titleEl.textContent = popup.title;
+    contentInner.appendChild(titleEl);
+  }
+
+  if (popup.body) {
+    const bodyEl = doc.createElement('p');
+    bodyEl.className = 'optikpi-body';
+    bodyEl.setAttribute('data-testid', 'optikpi-body');
+    bodyEl.textContent = popup.body;
+    contentInner.appendChild(bodyEl);
+  }
+
+  if (popup.buttons.length > 0) {
+    const buttonsEl = doc.createElement('div');
+    buttonsEl.className = 'optikpi-buttons';
+    buttonsEl.setAttribute('data-testid', 'optikpi-buttons');
+
+    const isSingle = popup.buttons.length === 1;
+    popup.buttons.forEach((button, index) => {
+      const btn = doc.createElement('button');
+      btn.type = 'button';
+      btn.className = `optikpi-button ${isSingle ? 'optikpi-button-single' : 'optikpi-button-multi'}`;
+      btn.setAttribute('data-testid', `optikpi-button-${index}`);
+      btn.textContent = button.label || 'Button';
+
+      if (button.style === 'primary') {
+        btn.style.background = popup.theme.primary;
+        btn.style.color = '#FFFFFF';
+        btn.style.border = 'none';
+      } else {
+        btn.style.background = 'transparent';
+        btn.style.color = foregroundColor;
+        btn.style.border = `1px solid ${foregroundColor}55`;
+      }
+
+      btn.addEventListener('click', (event) => {
+        event.stopPropagation();
+        callbacks.onButtonClick(index, button.action);
+      });
+
+      buttonsEl.appendChild(btn);
+    });
+
+    contentInner.appendChild(buttonsEl);
+  }
+
+  contentEl.appendChild(contentInner);
+  modal.appendChild(contentEl);
+  backdrop.appendChild(modal);
+  shadowRoot.appendChild(backdrop);
+
+  doc.addEventListener('keydown', onKeyDown);
+  (doc.body ?? doc.documentElement).appendChild(host);
+
+  return { host, shadowRoot, destroy };
+}
