@@ -358,11 +358,24 @@ function parseDelivery(value: unknown): PopupDelivery | undefined {
 }
 
 /**
+ * Library stores content as `{ "popup": { ... }, "mergeTags": [], ... }`.
+ * The SDK contract is the inner `popup` object, so unwrap it when `layout`
+ * is not present at the top level.
+ */
+function unwrapPopupEnvelope(value: unknown): unknown {
+  if (isRecord(value) && value.layout === undefined && isRecord(value.popup)) {
+    return value.popup;
+  }
+  return value;
+}
+
+/**
  * Parses a PopupContent object according to the shared contract rules
  * (`contract/fixtures/content-cases.json`) plus web & rich media fields.
  * Returns null if the content is unusable (non-object, version != 1, unknown layout).
  */
-export function parsePopupContent(json: unknown): PopupContent | null {
+export function parsePopupContent(input: unknown): PopupContent | null {
+  const json = unwrapPopupEnvelope(input);
   if (!isRecord(json)) return null;
 
   const rawVersion = json.version;
@@ -590,7 +603,7 @@ export function resolveWebImage(
 /**
  * Resolves a button's effective Web action:
  * - Uses `webAction` when present (`url` with non-blank value, or `dismiss`).
- * - Falls back to `action` if `action.type === 'url'` (with non-blank value).
+ * - Falls back to `action` if `action.type === 'url'` (with non-blank value), opened in a new tab.
  * - If `action.type === 'custom'` with non-empty `customData`, returns `{ type: 'custom', customData }`
  *   so `onAction` can be invoked (otherwise closes).
  * - Never executes a mobile `deeplink` on Web (falls back to `dismiss`).
@@ -616,7 +629,7 @@ export function resolveWebButtonAction(button: PopupButton): ResolvedWebAction {
       return {
         type: 'url',
         value: url,
-        openInNewTab: false
+        openInNewTab: true
       };
     }
     return { type: 'dismiss' };

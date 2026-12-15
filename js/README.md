@@ -89,7 +89,7 @@ OptikpiInApp.showTest(samplePopupContent); // draws immediately without sending 
     uses `target="_blank"` with `noopener,noreferrer`; otherwise `_self`), and `dismiss` (or a blank
     URL) closes the modal.
   - When `button.webAction` is absent and `button.action.type === 'url'`, `button.action.value` is
-    used.
+    opened in a new tab (`target="_blank"`).
   - When `button.webAction` is absent and `button.action.type === 'custom'`, `onAction({ customData })`
     is invoked after closing and tracking the click.
   - Mobile `deeplink` actions without a `webAction` never invoke a deeplink on Web; they simply

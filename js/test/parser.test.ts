@@ -14,6 +14,18 @@ import sampleFullscreenGif from './fixtures/sample-fullscreen-gif.json';
 import sampleModalVideo from './fixtures/sample-modal-video.json';
 
 describe('web resolution & sample fixtures', () => {
+  it('unwraps the Library { popup: {...} } envelope', () => {
+    const direct = parsePopupContent(sampleModalVideo);
+    const wrapped = parsePopupContent({
+      popup: sampleModalVideo,
+      mergeTags: [],
+      applicableGameIds: [],
+      customData: []
+    });
+    expect(direct).not.toBeNull();
+    expect(wrapped).toEqual(direct);
+  });
+
   it('parses and resolves Sample 1 (modal + MP4 video)', () => {
     const content = parsePopupContent(sampleModalVideo);
     expect(content).not.toBeNull();
@@ -119,7 +131,7 @@ describe('web resolution & sample fixtures', () => {
         style: 'primary',
         action: { type: 'url', value: 'https://fallback.example' }
       })
-    ).toEqual({ type: 'url', value: 'https://fallback.example', openInNewTab: false });
+    ).toEqual({ type: 'url', value: 'https://fallback.example', openInNewTab: true });
 
     expect(
       resolveWebButtonAction({
