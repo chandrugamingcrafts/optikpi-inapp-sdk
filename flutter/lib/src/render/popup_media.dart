@@ -117,10 +117,15 @@ class _PopupVideoPlayerState extends State<PopupVideoPlayer> with WidgetsBinding
   bool _initialized = false;
   bool _hasFirstFrame = false;
   bool _failed = false;
+  bool _isForeground = true;
+
+  static bool _isForegroundState(AppLifecycleState? state) =>
+      state == null || state == AppLifecycleState.resumed;
 
   @override
   void initState() {
     super.initState();
+    _isForeground = _isForegroundState(WidgetsBinding.instance.lifecycleState);
     WidgetsBinding.instance.addObserver(this);
     _startController();
   }
@@ -139,20 +144,22 @@ class _PopupVideoPlayerState extends State<PopupVideoPlayer> with WidgetsBinding
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    _isForeground = _isForegroundState(state);
     final controller = _controller;
-    if (controller == null || !_initialized || _failed) return;
-    switch (state) {
-      case AppLifecycleState.resumed:
-        if (!controller.value.isPlaying) {
-          unawaited(controller.play());
-        }
-      case AppLifecycleState.inactive:
-      case AppLifecycleState.hidden:
-      case AppLifecycleState.paused:
-      case AppLifecycleState.detached:
-        if (controller.value.isPlaying) {
-          unawaited(controller.pause());
-        }
+    if (controller == null || _failed) return;
+    if (_isForeground) {
+      if (!_hasFirstFrame && _startupTimer == null) {
+        _scheduleStartupTimeout(controller);
+      }
+      if (_initialized && !controller.value.isPlaying) {
+        unawaited(controller.play());
+      }
+    } else {
+      _startupTimer?.cancel();
+      _startupTimer = null;
+      if (_initialized && controller.value.isPlaying) {
+        unawaited(controller.pause());
+      }
     }
   }
 
@@ -173,6 +180,14 @@ class _PopupVideoPlayerState extends State<PopupVideoPlayer> with WidgetsBinding
     unawaited(controller.dispose());
   }
 
+  void _scheduleStartupTimeout(VideoPlayerController controller) {
+    _startupTimer?.cancel();
+    _startupTimer = Timer(widget.startupTimeout, () {
+      if (!mounted || _failed || _hasFirstFrame || !identical(_controller, controller)) return;
+      _reportError('video startup timed out: ${widget.video.url}');
+    });
+  }
+
   void _startController() {
     final uri = Uri.tryParse(widget.video.url);
     if (uri == null || !(uri.isScheme('https') || uri.isScheme('http'))) {
@@ -183,10 +198,9 @@ class _PopupVideoPlayerState extends State<PopupVideoPlayer> with WidgetsBinding
     final controller = factory(uri);
     _controller = controller;
     controller.addListener(_onControllerUpdate);
-    _startupTimer = Timer(widget.startupTimeout, () {
-      if (!mounted || _failed || _hasFirstFrame || !identical(_controller, controller)) return;
-      _reportError('video startup timed out: ${widget.video.url}');
-    });
+    if (_isForeground) {
+      _scheduleStartupTimeout(controller);
+    }
     unawaited(_initAndPlay(controller));
   }
 
@@ -200,6 +214,7 @@ class _PopupVideoPlayerState extends State<PopupVideoPlayer> with WidgetsBinding
       // Mount the VideoPlayer texture behind the poster so the platform surface can deliver its
       // first frame, while keeping the poster visible until playback actually advances.
       setState(() => _initialized = true);
+      if (!_isForeground) return;
       await controller.play();
       if (mounted && !_failed && identical(_controller, controller)) {
         _checkFirstFrame(controller);
@@ -379,15 +394,33 @@ class PopupOverlayLayer extends StatelessWidget {
       final radians = overlay.angle * math.pi / 180.0;
       final dx = math.sin(radians);
       final dy = -math.cos(radians);
-      fill = DecoratedBox(
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment(-dx, -dy),
-            end: Alignment(dx, dy),
-            colors: [overlay.color, overlay.endColor ?? const Color(0x00000000)],
-          ),
-        ),
-        child: const SizedBox.expand(),
+      fill = LayoutBuilder(
+        builder: (context, constraints) {
+          final w = constraints.maxWidth;
+          final h = constraints.maxHeight;
+          final double ax;
+          final double ay;
+          if (w.isFinite && h.isFinite && w > 0 && h > 0) {
+            // CSS linear-gradient line length so the rendered angle matches `overlay.angle` on
+            // non-square surfaces.
+            final extent = w * dx.abs() + h * dy.abs();
+            ax = extent * dx / w;
+            ay = extent * dy / h;
+          } else {
+            ax = dx;
+            ay = dy;
+          }
+          return DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment(-ax, -ay),
+                end: Alignment(ax, ay),
+                colors: [overlay.color, overlay.endColor ?? const Color(0x00000000)],
+              ),
+            ),
+            child: const SizedBox.expand(),
+          );
+        },
       );
     } else {
       fill = ColoredBox(color: overlay.color, child: const SizedBox.expand());

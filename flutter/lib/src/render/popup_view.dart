@@ -116,7 +116,7 @@ class _Layout {
 
   static const Color _white = Color(0xFFFFFFFF);
 
-  static const PopupOverlay _defaultFullscreenOverlay = PopupOverlay(
+  static const PopupOverlay _defaultMediaOverlay = PopupOverlay(
     mode: PopupOverlayMode.solid,
     color: Color(0xFF000000),
     endColor: Color(0x00000000),
@@ -340,7 +340,7 @@ class _Layout {
   Widget _fullscreen() {
     final hasMedia = content.hasMediaBackground;
     final foreground = hasMedia ? _white : theme.text;
-    final overlayConfig = content.overlay ?? (hasMedia ? _defaultFullscreenOverlay : null);
+    final overlayConfig = content.overlay ?? (hasMedia ? _defaultMediaOverlay : null);
     final weights = _levelWeights(content.contentLevel);
 
     final body = Stack(
@@ -699,6 +699,8 @@ class _Layout {
       final clampedMinHeight = math.min(minHeight, maxHeight);
       final weights = iab ? (top: 1, bottom: 0) : _levelWeights(content.contentLevel);
 
+      final overlayConfig = content.overlay ?? _defaultMediaOverlay;
+
       final mediaContent = Stack(
         children: [
           Positioned.fill(
@@ -711,14 +713,13 @@ class _Layout {
               videoKey: PopupKeys.video,
             ),
           ),
-          if (content.overlay != null)
-            Positioned.fill(
-              child: PopupOverlayLayer(
-                key: PopupKeys.mediaOverlay,
-                overlay: content.overlay!,
-                fallbackOpacity: theme.overlayOpacity,
-              ),
+          Positioned.fill(
+            child: PopupOverlayLayer(
+              key: PopupKeys.mediaOverlay,
+              overlay: overlayConfig,
+              fallbackOpacity: theme.overlayOpacity,
             ),
+          ),
           DefaultTextStyle.merge(
             style: TextStyle(color: foreground),
             child: LayoutBuilder(
@@ -752,12 +753,7 @@ class _Layout {
         ],
       );
 
-      cardBody = Stack(
-        children: [
-          _wrapMediaTap(mediaContent),
-          _closeButton(dark: true),
-        ],
-      );
+      cardBody = Stack(children: [_wrapMediaTap(mediaContent), _closeButton(dark: true)]);
     } else {
       final Widget inner;
       if (iab) {

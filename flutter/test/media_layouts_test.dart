@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -222,120 +223,148 @@ void main() {
     expect((gradient.begin as Alignment).y, closeTo(-1, 1e-6));
     expect((gradient.end as Alignment).x, closeTo(0, 1e-6));
     expect((gradient.end as Alignment).y, closeTo(1, 1e-6));
+
+    // Non-cardinal angle on a non-square 390×844 surface preserves the true 45° pixel direction.
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      const Directionality(
+        textDirection: TextDirection.ltr,
+        child: PopupOverlayLayer(
+          overlay: PopupOverlay(
+            mode: PopupOverlayMode.gradient,
+            color: Color(0x00000000),
+            endColor: Color(0xCC000000),
+            angle: 45,
+          ),
+          fallbackOpacity: 0.5,
+        ),
+      ),
+    );
+    final angledDecoration =
+        tester.widget<DecoratedBox>(find.byType(DecoratedBox)).decoration as BoxDecoration;
+    final angledGradient = angledDecoration.gradient! as LinearGradient;
+    final end = angledGradient.end as Alignment;
+    // Pixel offset from center: (end.x * W/2, end.y * H/2). At 45°, dx == -dy.
+    expect(end.x * 390 / 2, closeTo(-end.y * 844 / 2, 1e-6));
   });
 
-  testWidgets('fullscreenBackground color suppresses media, skips default overlay, and uses theme text colour', (
-    tester,
-  ) async {
-    final content =
-        PopupContent.tryParse({
-          'version': 1,
-          'layout': 'fullscreen',
-          'size': 'lg',
-          'image': {'url': 'gradient:#101828,#7F56D9'},
-          'fullscreenBackground': 'color',
-          'title': 'Solid background',
-          'buttons': [
-            {
-              'label': 'Secondary',
-              'style': 'secondary',
-              'action': {'type': 'dismiss'},
-            },
-          ],
-          'theme': {
-            'background': '#FFFFFF',
-            'text': '#101828',
-            'primary': '#7F56D9',
-            'overlayOpacity': 1.0,
-            'radius': 0,
-          },
-        })!;
-    await _pumpPopup(tester, content);
-    expect(find.byType(PopupMediaView), findsNothing);
-    expect(find.byKey(PopupKeys.mediaOverlay), findsNothing);
-    final secondaryText = tester.widget<Text>(find.text('Secondary'));
-    expect(secondaryText.style?.color, const Color(0xFF101828));
-  });
-
-  testWidgets('fullscreen without media skips default overlay unless overlay is explicitly supplied', (
-    tester,
-  ) async {
-    final withoutOverlay =
-        PopupContent.tryParse({
-          'version': 1,
-          'layout': 'fullscreen',
-          'size': 'lg',
-          'title': 'Plain fullscreen',
-          'theme': {'background': '#FFFFFF', 'text': '#101828', 'overlayOpacity': 1.0},
-        })!;
-    await _pumpPopup(tester, withoutOverlay);
-    expect(find.byKey(PopupKeys.mediaOverlay), findsNothing);
-
-    final withOverlay =
-        PopupContent.tryParse({
-          'version': 1,
-          'layout': 'fullscreen',
-          'size': 'lg',
-          'title': 'Tinted fullscreen',
-          'overlay': {'mode': 'solid', 'color': '#000000', 'opacity': 0.2},
-        })!;
-    await _pumpPopup(tester, withOverlay);
-    expect(find.byKey(PopupKeys.mediaOverlay), findsOneWidget);
-  });
-
-  testWidgets('media-backed fullscreen and modal preserve image tapAction including video fallback', (
-    tester,
-  ) async {
-    for (final layout in [PopupLayout.fullscreen, PopupLayout.modal]) {
-      VoidCallback? triggerError;
+  testWidgets(
+    'fullscreenBackground color suppresses media, skips default overlay, and uses theme text colour',
+    (tester) async {
       final content =
           PopupContent.tryParse({
             'version': 1,
-            'layout': layout.name,
+            'layout': 'fullscreen',
             'size': 'lg',
-            'image': {
-              'url': 'gradient:#101828,#7F56D9',
-              'tapAction': {'type': 'deeplink', 'value': 'app://promo'},
-            },
-            'video': {'url': 'https://cdn.example/clip.mp4', 'loop': true, 'muted': true},
-            'fullscreenBackground': 'image',
-            'contentLevel': 4,
-            'title': 'Tap me',
+            'image': {'url': 'gradient:#101828,#7F56D9'},
+            'fullscreenBackground': 'color',
+            'title': 'Solid background',
             'buttons': [
               {
-                'label': 'CTA',
-                'style': 'primary',
+                'label': 'Secondary',
+                'style': 'secondary',
                 'action': {'type': 'dismiss'},
               },
             ],
+            'theme': {
+              'background': '#FFFFFF',
+              'text': '#101828',
+              'primary': '#7F56D9',
+              'overlayOpacity': 1.0,
+              'radius': 0,
+            },
           })!;
+      await _pumpPopup(tester, content);
+      expect(find.byType(PopupMediaView), findsNothing);
+      expect(find.byKey(PopupKeys.mediaOverlay), findsNothing);
+      final secondaryText = tester.widget<Text>(find.text('Secondary'));
+      expect(secondaryText.style?.color, const Color(0xFF101828));
+    },
+  );
 
-      final taps = await _pumpPopup(
-        tester,
-        content,
-        videoBuilder: (context, video, {posterUrl, required onError}) {
-          triggerError = onError;
-          return const ColoredBox(key: ValueKey('fake_video'), color: Colors.blue);
-        },
-      );
+  testWidgets(
+    'fullscreen without media skips default overlay unless overlay is explicitly supplied',
+    (tester) async {
+      final withoutOverlay =
+          PopupContent.tryParse({
+            'version': 1,
+            'layout': 'fullscreen',
+            'size': 'lg',
+            'title': 'Plain fullscreen',
+            'theme': {'background': '#FFFFFF', 'text': '#101828', 'overlayOpacity': 1.0},
+          })!;
+      await _pumpPopup(tester, withoutOverlay);
+      expect(find.byKey(PopupKeys.mediaOverlay), findsNothing);
 
-      expect(find.byKey(PopupKeys.image), findsOneWidget);
-      // Tap upper media area (above bottom-aligned contentLevel 4 text/button).
-      final cardTopLeft = tester.getTopLeft(find.byKey(PopupKeys.card));
-      await tester.tapAt(cardTopLeft + const Offset(100, 100));
-      await tester.tap(find.byKey(PopupKeys.button(0)));
-      await tester.tap(find.byKey(PopupKeys.close));
-      expect(taps, ['image', 'button 0', 'close'], reason: '${layout.name} with video');
+      final withOverlay =
+          PopupContent.tryParse({
+            'version': 1,
+            'layout': 'fullscreen',
+            'size': 'lg',
+            'title': 'Tinted fullscreen',
+            'overlay': {'mode': 'solid', 'color': '#000000', 'opacity': 0.2},
+          })!;
+      await _pumpPopup(tester, withOverlay);
+      expect(find.byKey(PopupKeys.mediaOverlay), findsOneWidget);
+    },
+  );
 
-      // After video error falls back to still image, image tap still fires.
-      taps.clear();
-      triggerError!();
-      await tester.pump();
-      expect(find.byType(PopupImageView), findsOneWidget);
-      await tester.tapAt(cardTopLeft + const Offset(100, 100));
-      expect(taps, ['image'], reason: '${layout.name} after video fallback');
-    }
-  });
+  testWidgets(
+    'media-backed fullscreen and modal preserve image tapAction including video fallback',
+    (tester) async {
+      for (final layout in [PopupLayout.fullscreen, PopupLayout.modal]) {
+        VoidCallback? triggerError;
+        final content =
+            PopupContent.tryParse({
+              'version': 1,
+              'layout': layout.name,
+              'size': 'lg',
+              'image': {
+                'url': 'gradient:#101828,#7F56D9',
+                'tapAction': {'type': 'deeplink', 'value': 'app://promo'},
+              },
+              'video': {'url': 'https://cdn.example/clip.mp4', 'loop': true, 'muted': true},
+              'fullscreenBackground': 'image',
+              'contentLevel': 4,
+              'title': 'Tap me',
+              'buttons': [
+                {
+                  'label': 'CTA',
+                  'style': 'primary',
+                  'action': {'type': 'dismiss'},
+                },
+              ],
+            })!;
+
+        final taps = await _pumpPopup(
+          tester,
+          content,
+          videoBuilder: (context, video, {posterUrl, required onError}) {
+            triggerError = onError;
+            return const ColoredBox(key: ValueKey('fake_video'), color: Colors.blue);
+          },
+        );
+
+        expect(find.byKey(PopupKeys.image), findsOneWidget);
+        // Tap upper media area (above bottom-aligned contentLevel 4 text/button).
+        final cardTopLeft = tester.getTopLeft(find.byKey(PopupKeys.card));
+        await tester.tapAt(cardTopLeft + const Offset(100, 100));
+        await tester.tap(find.byKey(PopupKeys.button(0)));
+        await tester.tap(find.byKey(PopupKeys.close));
+        expect(taps, ['image', 'button 0', 'close'], reason: '${layout.name} with video');
+
+        // After video error falls back to still image, image tap still fires.
+        taps.clear();
+        triggerError!();
+        await tester.pump();
+        expect(find.byType(PopupImageView), findsOneWidget);
+        await tester.tapAt(cardTopLeft + const Offset(100, 100));
+        expect(taps, ['image'], reason: '${layout.name} after video fallback');
+      }
+    },
+  );
 
   testWidgets('PopupVideoPlayer keeps poster until first frame and falls back on startup timeout', (
     tester,
@@ -409,6 +438,61 @@ void main() {
     expect(stalledController.disposed, isTrue);
   });
 
+  testWidgets('PopupVideoPlayer defers autoplay when backgrounded during initialize', (
+    tester,
+  ) async {
+    final initCompleter = Completer<void>();
+    late _FakeVideoPlayerController controller;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: PopupVideoPlayer(
+          video: const PopupVideo(url: 'https://cdn.example/clip.mp4'),
+          placeholder: Colors.white,
+          startupTimeout: const Duration(seconds: 5),
+          controllerFactory: (_) {
+            controller = _FakeVideoPlayerController(initCompleter: initCompleter);
+            return controller;
+          },
+          onError: () {},
+        ),
+      ),
+    );
+
+    // Background the app before initialize() finishes.
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    initCompleter.complete();
+    await tester.pump();
+    expect(controller.playCalls, 0);
+
+    // Resuming starts playback.
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    expect(controller.playCalls, 1);
+  });
+
+  testWidgets('media modal without explicit overlay renders default contrast overlay', (
+    tester,
+  ) async {
+    final content =
+        PopupContent.tryParse({
+          'version': 1,
+          'layout': 'modal',
+          'size': 'md',
+          'image': {'url': 'gradient:#FFFFFF,#FFFFFF'},
+          'title': 'White image modal',
+          'theme': {
+            'background': '#FFFFFF',
+            'text': '#101828',
+            'primary': '#7F56D9',
+            'overlayOpacity': 0.5,
+          },
+        })!;
+    await _pumpPopup(tester, content);
+    expect(find.byType(PopupMediaView), findsOneWidget);
+    expect(find.byKey(PopupKeys.mediaOverlay), findsOneWidget);
+  });
+
   testWidgets('modal without media keeps theme text colour and omits PopupMediaView', (
     tester,
   ) async {
@@ -443,13 +527,17 @@ void main() {
 
 class _FakeVideoPlayerController extends ValueNotifier<VideoPlayerValue>
     implements VideoPlayerController {
-  _FakeVideoPlayerController() : super(const VideoPlayerValue.uninitialized());
+  _FakeVideoPlayerController({this.initCompleter}) : super(const VideoPlayerValue.uninitialized());
 
+  final Completer<void>? initCompleter;
   int playCalls = 0;
   bool disposed = false;
 
   @override
   Future<void> initialize() async {
+    if (initCompleter != null) {
+      await initCompleter!.future;
+    }
     value = const VideoPlayerValue(
       duration: Duration(seconds: 10),
       size: Size(640, 360),

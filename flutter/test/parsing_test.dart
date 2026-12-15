@@ -147,10 +147,11 @@ void main() {
       expect(parsed.video?.muted, isTrue);
       expect(parsed.effectiveFullscreenBackground, PopupFullscreenBackground.image);
 
-      final blank = PopupContent.tryParse({
-        'layout': 'modal',
-        'video': {'url': '  ', 'muted': true},
-      })!;
+      final blank =
+          PopupContent.tryParse({
+            'layout': 'modal',
+            'video': {'url': '  ', 'muted': true},
+          })!;
       expect(blank.video, isNull);
     });
 
@@ -172,10 +173,11 @@ void main() {
       expect(parsed.overlay?.angle, 180);
       expect(parsed.overlay?.opacity, 1.0);
 
-      final invalid = PopupContent.tryParse({
-        'layout': 'modal',
-        'overlay': {'mode': 'radial', 'color': '#000000'},
-      })!;
+      final invalid =
+          PopupContent.tryParse({
+            'layout': 'modal',
+            'overlay': {'mode': 'radial', 'color': '#000000'},
+          })!;
       expect(invalid.overlay, isNull);
     });
 
