@@ -501,6 +501,36 @@ void main() {
     expect(receivedPoster, 'gradient:#101828,#7F56D9');
   });
 
+  testWidgets('PopupVideoPlayer retains fallback image while a separate poster loads or fails', (
+    tester,
+  ) async {
+    final cache = _fakeCache({'https://cdn.example/fallback.png': _samplePngBytes});
+    await cache.load('https://cdn.example/fallback.png');
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: PopupVideoPlayer(
+          video: const PopupVideo(
+            url: 'https://cdn.example/clip.mp4',
+            posterUrl: 'https://cdn.example/missing-poster.png',
+          ),
+          posterUrl: 'https://cdn.example/missing-poster.png',
+          fallbackImage: const PopupImage(url: 'https://cdn.example/fallback.png'),
+          images: cache,
+          placeholder: Colors.white,
+          startupTimeout: const Duration(seconds: 5),
+          controllerFactory: (_) => _FakeVideoPlayerController(),
+          onError: () {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Missing poster stays transparent while the cached fallback image remains rendered.
+    expect(find.byType(PopupImageView), findsNWidgets(2));
+    expect(find.byType(Image), findsOneWidget);
+  });
+
   testWidgets('media modal without explicit overlay renders default contrast overlay', (
     tester,
   ) async {

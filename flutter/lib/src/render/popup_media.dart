@@ -24,13 +24,22 @@ typedef PopupVideoBuilder =
 /// cache and drawn with `object-cover`. Animated GIFs are decoded and animated natively by
 /// Flutter's `Image.memory` / `Image.network`.
 class PopupImageView extends StatelessWidget {
-  const PopupImageView({super.key, required this.image, this.images, required this.placeholder});
+  const PopupImageView({
+    super.key,
+    required this.image,
+    this.images,
+    required this.placeholder,
+    this.transparentPlaceholder = false,
+  });
 
   final PopupImage image;
   final PopupImageCache? images;
 
   /// The pop-up's text colour; the empty image area is a faint wash of it.
   final Color placeholder;
+
+  /// When true, renders nothing while loading or on error so an underlying fallback stays visible.
+  final bool transparentPlaceholder;
 
   @override
   Widget build(BuildContext context) {
@@ -53,10 +62,13 @@ class PopupImageView extends StatelessWidget {
   }
 
   Widget _bitmap() {
-    final empty = ColoredBox(
-      color: placeholder.withValues(alpha: 0.08),
-      child: const SizedBox.expand(),
-    );
+    final Widget empty =
+        transparentPlaceholder
+            ? const SizedBox.shrink()
+            : ColoredBox(
+              color: placeholder.withValues(alpha: 0.08),
+              child: const SizedBox.expand(),
+            );
     Widget draw(Uint8List? bytes) =>
         bytes == null
             ? empty
@@ -88,6 +100,7 @@ class PopupVideoPlayer extends StatefulWidget {
     super.key,
     required this.video,
     this.posterUrl,
+    this.fallbackImage,
     this.images,
     required this.placeholder,
     required this.onError,
@@ -99,6 +112,7 @@ class PopupVideoPlayer extends StatefulWidget {
 
   final PopupVideo video;
   final String? posterUrl;
+  final PopupImage? fallbackImage;
   final PopupImageCache? images;
   final Color placeholder;
   final VoidCallback onError;
@@ -276,16 +290,39 @@ class _PopupVideoPlayerState extends State<PopupVideoPlayer> with WidgetsBinding
 
   Widget _poster() {
     final url = widget.posterUrl;
-    if (url == null || url.isEmpty) {
-      return ColoredBox(
-        color: widget.placeholder.withValues(alpha: 0.08),
-        child: const SizedBox.expand(),
+    final fallback = widget.fallbackImage;
+    final hasPoster = url != null && url.isNotEmpty;
+    if (hasPoster && fallback != null && url != fallback.url) {
+      return Stack(
+        fit: StackFit.expand,
+        children: [
+          PopupImageView(image: fallback, images: widget.images, placeholder: widget.placeholder),
+          PopupImageView(
+            image: PopupImage(url: url),
+            images: widget.images,
+            placeholder: widget.placeholder,
+            transparentPlaceholder: true,
+          ),
+        ],
       );
     }
-    return PopupImageView(
-      image: PopupImage(url: url),
-      images: widget.images,
-      placeholder: widget.placeholder,
+    if (hasPoster) {
+      return PopupImageView(
+        image: PopupImage(url: url),
+        images: widget.images,
+        placeholder: widget.placeholder,
+      );
+    }
+    if (fallback != null) {
+      return PopupImageView(
+        image: fallback,
+        images: widget.images,
+        placeholder: widget.placeholder,
+      );
+    }
+    return ColoredBox(
+      color: widget.placeholder.withValues(alpha: 0.08),
+      child: const SizedBox.expand(),
     );
   }
 
@@ -370,6 +407,7 @@ class _PopupMediaViewState extends State<PopupMediaView> {
               : PopupVideoPlayer(
                 video: video,
                 posterUrl: posterUrl,
+                fallbackImage: widget.image,
                 images: widget.images,
                 placeholder: widget.placeholder,
                 onError: _handleVideoError,
