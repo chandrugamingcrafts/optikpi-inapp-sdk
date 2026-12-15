@@ -1,0 +1,195 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { parsePopupContent, resolveWebPopup } from '../src/parser';
+import { renderModalPopup } from '../src/renderer';
+import { OptikpiInAppController } from '../src/sdk';
+import type { StorageAdapter } from '../src/storage';
+import sampleFullscreenGif from './fixtures/sample-fullscreen-gif.json';
+import sampleModalVideo from './fixtures/sample-modal-video.json';
+
+function createMemoryStorage(): StorageAdapter {
+  const data = new Map<string, string>();
+  return {
+    getItem: (k) => data.get(k) ?? null,
+    setItem: (k, v) => data.set(k, v),
+    removeItem: (k) => {
+      data.delete(k);
+    }
+  };
+}
+
+describe('Modal renderer (Shadow DOM)', () => {
+  afterEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  it('renders Sample 1 with muted/loop/playsInline video and falls back to img on video error', () => {
+    const content = parsePopupContent(sampleModalVideo)!;
+    const resolved = resolveWebPopup(content);
+    const onButtonClick = vi.fn();
+    const onDismiss = vi.fn();
+
+    const handle = renderModalPopup(resolved, {
+      onButtonClick,
+      onImageTap: vi.fn(),
+      onDismiss
+    });
+
+    const video = handle.shadowRoot.querySelector<HTMLVideoElement>('[data-testid="optikpi-video"]');
+    expect(video).not.toBeNull();
+    expect(video!.src).toBe(sampleModalVideo.video.url);
+    expect(video!.poster).toBe(sampleModalVideo.image.url);
+    expect(video!.muted).toBe(true);
+    expect(video!.loop).toBe(true);
+    expect(video!.playsInline).toBe(true);
+    expect(video!.autoplay).toBe(true);
+
+    // Simulate video playback/load error -> falls back to still image
+    video!.dispatchEvent(new Event('error'));
+
+    expect(handle.shadowRoot.querySelector('[data-testid="optikpi-video"]')).toBeNull();
+    const fallbackImg = handle.shadowRoot.querySelector<HTMLImageElement>(
+      '[data-testid="optikpi-image"]'
+    );
+    expect(fallbackImg).not.toBeNull();
+    expect(fallbackImg!.tagName).toBe('IMG');
+    expect(fallbackImg!.src).toBe(sampleModalVideo.image.url);
+    expect(fallbackImg!.alt).toBe('lib-test');
+
+    handle.destroy();
+  });
+
+  it('renders Sample 2 (fullscreen + GIF) as a modal and opens URLs with correct target', () => {
+    const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null);
+    const sdk = new OptikpiInAppController({ storage: createMemoryStorage() });
+
+    const handle = sdk.showTest(sampleFullscreenGif)!;
+    expect(handle).not.toBeNull();
+
+    const modal = handle.shadowRoot.querySelector('[data-testid="optikpi-modal"]');
+    expect(modal).not.toBeNull();
+    expect(modal!.getAttribute('role')).toBe('dialog');
+    expect(modal!.getAttribute('data-size')).toBe('md');
+
+    const img = handle.shadowRoot.querySelector<HTMLImageElement>('[data-testid="optikpi-image"]');
+    expect(img).not.toBeNull();
+    expect(img!.src).toBe(sampleFullscreenGif.webImage.url);
+
+    // Button 0 has openInNewTab: true -> target _blank
+    const btn0 = handle.shadowRoot.querySelector<HTMLButtonElement>('[data-testid="optikpi-button-0"]');
+    expect(btn0?.textContent).toBe('Call to action');
+    btn0!.click();
+
+    expect(openSpy).toHaveBeenCalledWith(
+      'https://dev.optikpi.com/en/library/card/all?page=1',
+      '_blank',
+      'noopener,noreferrer'
+    );
+    expect(document.querySelector('[data-optikpi-inapp-host]')).toBeNull();
+
+    // Show again and click Button 1 (openInNewTab: false -> target _self)
+    const handle2 = sdk.showTest(sampleFullscreenGif)!;
+    const btn1 = handle2.shadowRoot.querySelector<HTMLButtonElement>('[data-testid="optikpi-button-1"]');
+    expect(btn1?.textContent).toBe('Test deposit');
+    btn1!.click();
+
+    expect(openSpy).toHaveBeenCalledWith(
+      'https://dev.optikpi.com/en/library/card/all?page=1',
+      '_self'
+    );
+    sdk.logout();
+  });
+
+  it('dismisses on close button, Escape key, and outside tap (when enabled)', () => {
+    const content = parsePopupContent({
+      version: 1,
+      layout: 'modal',
+      size: 'sm',
+      title: 'Dismiss test',
+      close: { show: true, position: 'topLeft', tapOutsideToClose: true },
+      webContentLevel: 1,
+      buttons: []
+    })!;
+    const resolved = resolveWebPopup(content);
+    const onDismiss = vi.fn();
+
+    const handle = renderModalPopup(resolved, {
+      onButtonClick: vi.fn(),
+      onImageTap: vi.fn(),
+      onDismiss
+    });
+
+    // Content level 1 -> flex-start (top)
+    const contentEl = handle.shadowRoot.querySelector<HTMLElement>('[data-testid="optikpi-content"]');
+    expect(contentEl?.style.justifyContent).toBe('flex-start');
+
+    // Close button
+    const closeBtn = handle.shadowRoot.querySelector<HTMLButtonElement>('[data-testid="optikpi-close"]');
+    expect(closeBtn?.className).toContain('optikpi-close-left');
+    closeBtn!.click();
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+
+    // Backdrop tap
+    const backdrop = handle.shadowRoot.querySelector<HTMLElement>('[data-testid="optikpi-backdrop"]');
+    backdrop!.click();
+    expect(onDismiss).toHaveBeenCalledTimes(2);
+
+    // Escape key
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    expect(onDismiss).toHaveBeenCalledTimes(3);
+
+    handle.destroy();
+  });
+
+  it('invokes onAction for custom actions and opens URL on image webTapAction', () => {
+    const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null);
+    const onAction = vi.fn();
+    const sdk = new OptikpiInAppController({ storage: createMemoryStorage() });
+
+    void sdk.init({
+      apiKey: 'k',
+      playerToken: 'invalid', // won't fetch, but registers onAction
+      baseUrl: 'https://dev.optikpi.com/apigw',
+      onAction
+    });
+
+    const handle = sdk.showTest({
+      version: 1,
+      layout: 'modal',
+      size: 'md',
+      title: 'Custom & Image Tap',
+      image: {
+        url: 'https://cdn.example/banner.png',
+        webTapAction: { type: 'url', value: 'https://promo.example', openInNewTab: true }
+      },
+      buttons: [
+        {
+          label: 'VIP',
+          style: 'primary',
+          action: { type: 'custom', customData: [{ key: 'screen', value: 'vip' }] }
+        }
+      ]
+    })!;
+
+    handle.shadowRoot.querySelector<HTMLButtonElement>('[data-testid="optikpi-button-0"]')!.click();
+    expect(onAction).toHaveBeenCalledWith({ customData: { screen: 'vip' } });
+
+    const handle2 = sdk.showTest({
+      version: 1,
+      layout: 'modal',
+      size: 'md',
+      image: {
+        url: 'https://cdn.example/banner.png',
+        webTapAction: { type: 'url', value: 'https://promo.example', openInNewTab: true }
+      },
+      buttons: []
+    })!;
+
+    handle2.shadowRoot.querySelector<HTMLElement>('[data-testid="optikpi-image"]')!.click();
+    expect(openSpy).toHaveBeenCalledWith(
+      'https://promo.example',
+      '_blank',
+      'noopener,noreferrer'
+    );
+    sdk.logout();
+  });
+});
