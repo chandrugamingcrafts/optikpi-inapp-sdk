@@ -139,8 +139,8 @@ class _Layout {
   );
 
   /// `CloseButton`: a 24 px circle 8 px in from the corner, inside a 40 px tap target.
-  Widget _closeButton({required bool dark, double top = 0, bool forceShow = false}) {
-    if (!forceShow && !content.close.show) return const SizedBox.shrink();
+  Widget _closeButton({required bool dark, double top = 0}) {
+    if (!content.close.show) return const SizedBox.shrink();
     final left = content.close.position == PopupClosePosition.topLeft;
     return Positioned(
       top: top,
@@ -401,7 +401,7 @@ class _Layout {
       key: PopupKeys.card,
       children: [
         Positioned.fill(child: hasMedia ? _wrapMediaTap(body) : body),
-        _closeButton(dark: hasMedia || theme.isDarkBackground, top: insets.top, forceShow: true),
+        _closeButton(dark: hasMedia || theme.isDarkBackground, top: insets.top),
       ],
     );
   }

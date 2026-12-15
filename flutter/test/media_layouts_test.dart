@@ -531,6 +531,19 @@ void main() {
     expect(find.byType(Image), findsOneWidget);
   });
 
+  testWidgets('fullscreen honors close.show: false', (tester) async {
+    final content =
+        PopupContent.tryParse({
+          'version': 1,
+          'layout': 'fullscreen',
+          'size': 'lg',
+          'title': 'No close button',
+          'close': {'show': false},
+        })!;
+    await _pumpPopup(tester, content);
+    expect(find.byKey(PopupKeys.close), findsNothing);
+  });
+
   testWidgets('media modal without explicit overlay renders default contrast overlay', (
     tester,
   ) async {
