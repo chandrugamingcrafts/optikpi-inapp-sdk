@@ -483,7 +483,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: PopupVideoPlayer(
-          video: const PopupVideo(url: 'https://cdn.example/clip.mp4'),
+          video: const PopupVideo(url: 'https://cdn.example/clip.mp4', loop: false),
           placeholder: Colors.white,
           startupTimeout: const Duration(seconds: 5),
           controllerFactory: (_) {
@@ -506,15 +506,28 @@ void main() {
     await tester.pump();
     expect(controller.playCalls, 1);
 
+    // Backgrounding while rebuffering (isPlaying == false, not completed) still resumes on return.
+    controller.value = controller.value.copyWith(
+      isPlaying: false,
+      isBuffering: true,
+      position: const Duration(seconds: 1),
+    );
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    expect(controller.playCalls, 2);
+
     // Once a non-looping clip finishes, backgrounding and resuming must not restart it.
     controller.value = controller.value.copyWith(
       isPlaying: false,
+      isBuffering: false,
+      isCompleted: true,
       position: controller.value.duration,
     );
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await tester.pump();
-    expect(controller.playCalls, 1);
+    expect(controller.playCalls, 2);
   });
 
   testWidgets('PopupMediaView keeps gradient fallback image as poster during video startup', (

@@ -160,6 +160,10 @@ class _PopupVideoPlayerState extends State<PopupVideoPlayer> with WidgetsBinding
     }
   }
 
+  bool _isCompleted(VideoPlayerValue value) =>
+      !widget.video.loop &&
+      (value.isCompleted || (value.duration > Duration.zero && value.position >= value.duration));
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _isForeground = _isForegroundState(state);
@@ -172,14 +176,14 @@ class _PopupVideoPlayerState extends State<PopupVideoPlayer> with WidgetsBinding
       if (_initialized && (_deferredAutoplay || _pausedByLifecycle)) {
         _deferredAutoplay = false;
         _pausedByLifecycle = false;
-        if (!controller.value.isPlaying) {
+        if (!controller.value.isPlaying && !_isCompleted(controller.value)) {
           unawaited(controller.play());
         }
       }
     } else {
       _startupTimer?.cancel();
       _startupTimer = null;
-      if (_initialized && controller.value.isPlaying) {
+      if (_initialized && !_deferredAutoplay && !_isCompleted(controller.value)) {
         _pausedByLifecycle = true;
         unawaited(controller.pause());
       }
