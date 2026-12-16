@@ -105,6 +105,17 @@ public final class PopupContent {
     return getEffectiveFullscreenBackground() == PopupFullscreenBackground.image && hasMedia();
   }
 
+  /** Whether the overlay will build a {@code PopupMediaView} for this payload's video. */
+  public boolean rendersVideoMedia() {
+    if (video == null) {
+      return false;
+    }
+    if (layout == PopupLayout.imageOnly) {
+      return true;
+    }
+    return hasMediaBackground();
+  }
+
   public String getEffectiveVideoPosterUrl() {
     if (video != null && video.posterUrl != null && !video.posterUrl.isEmpty()) {
       return video.posterUrl;

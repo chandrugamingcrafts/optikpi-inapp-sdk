@@ -1,6 +1,7 @@
 package com.optikpi.inapp;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
@@ -98,5 +99,49 @@ public class MediaParsingTest {
                 { "layout": "modal", "video": { "url": "  " } }
                 """));
     assertNull(blankVideo.video);
+  }
+
+  @Test
+  public void rendersVideoMediaOnlyForMediaLayouts() throws Exception {
+    PopupContent classic =
+        PopupContent.tryParse(
+            new JSONObject(
+                """
+                {
+                  "layout": "modal",
+                  "fullscreenBackground": "color",
+                  "image": { "url": "https://cdn.example/img.jpg" },
+                  "video": {
+                    "url": "https://cdn.example/v.mp4",
+                    "posterUrl": "https://cdn.example/poster.jpg"
+                  }
+                }
+                """));
+    assertNotNull(classic);
+    assertFalse(classic.rendersVideoMedia());
+    assertTrue(classic.drawsImage());
+
+    PopupContent media =
+        PopupContent.tryParse(
+            new JSONObject(
+                """
+                {
+                  "layout": "fullscreen",
+                  "image": { "url": "https://cdn.example/img.jpg" },
+                  "video": { "url": "https://cdn.example/v.mp4" }
+                }
+                """));
+    assertTrue(media.rendersVideoMedia());
+
+    PopupContent imageOnly =
+        PopupContent.tryParse(
+            new JSONObject(
+                """
+                {
+                  "layout": "imageOnly",
+                  "video": { "url": "https://cdn.example/v.mp4" }
+                }
+                """));
+    assertTrue(imageOnly.rendersVideoMedia());
   }
 }

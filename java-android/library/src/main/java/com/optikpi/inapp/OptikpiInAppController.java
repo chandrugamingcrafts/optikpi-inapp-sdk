@@ -595,7 +595,7 @@ public final class OptikpiInAppController {
       if (next != null && inForeground) {
         PopupContent content = next.content;
         String waitUrl = null;
-        if (content.video != null) {
+        if (content.rendersVideoMedia()) {
           waitUrl = content.getEffectiveVideoPosterUrl();
           if (waitUrl != null && waitUrl.startsWith("gradient:")) {
             waitUrl = null;
