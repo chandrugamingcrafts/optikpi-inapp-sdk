@@ -12,11 +12,13 @@ public final class PopupImage {
   public final String url;
   public final String alt;
   public final PopupAction tapAction;
+  public final PopupWebTapAction webTapAction;
 
-  public PopupImage(String url, String alt, PopupAction tapAction) {
+  public PopupImage(String url, String alt, PopupAction tapAction, PopupWebTapAction webTapAction) {
     this.url = url;
     this.alt = alt;
     this.tapAction = tapAction;
+    this.webTapAction = webTapAction;
   }
 
   public static PopupImage tryParse(Object json) {
@@ -31,7 +33,11 @@ public final class PopupImage {
     if (url == null || url.isEmpty()) {
       return null;
     }
-    return new PopupImage(url, string(map.opt("alt")), PopupAction.tryParse(map.opt("tapAction")));
+    return new PopupImage(
+        url,
+        string(map.opt("alt")),
+        PopupAction.tryParse(map.opt("tapAction")),
+        PopupWebTapAction.tryParse(map.opt("webTapAction")));
   }
 
   public boolean isGradient() {

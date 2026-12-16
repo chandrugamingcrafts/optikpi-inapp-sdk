@@ -3,9 +3,12 @@ package com.optikpi.inapp.model;
 import static com.optikpi.inapp.model.JsonHelpers.list;
 import static com.optikpi.inapp.model.JsonHelpers.map;
 import static com.optikpi.inapp.model.JsonHelpers.string;
+import static com.optikpi.inapp.model.PopupEnums.PopupContentLevel;
+import static com.optikpi.inapp.model.PopupEnums.PopupFullscreenBackground;
 import static com.optikpi.inapp.model.PopupEnums.PopupLayout;
 import static com.optikpi.inapp.model.PopupEnums.PopupPosition;
 import static com.optikpi.inapp.model.PopupEnums.PopupSize;
+import static com.optikpi.inapp.model.PopupEnums.PopupWebLayout;
 
 import java.math.BigDecimal;
 import java.math.BigInteger;
@@ -21,6 +24,7 @@ public final class PopupContent {
   public final PopupSize size;
   public final PopupPosition position;
   public final PopupImage image;
+  public final PopupVideo video;
   public final String title;
   public final String body;
   public final List<PopupButton> buttons;
@@ -29,6 +33,13 @@ public final class PopupContent {
   public final Integer autoDismissSec;
   public final List<String> mergeTags;
   public final PopupDelivery delivery;
+  public final PopupFullscreenBackground fullscreenBackground;
+  public final PopupOverlay overlay;
+  public final PopupContentLevel contentLevel;
+  public final PopupWebLayout webLayout;
+  public final PopupSize webSize;
+  public final Integer webContentLevel;
+  public final PopupWebImage webImage;
 
   public PopupContent(
       int version,
@@ -36,6 +47,7 @@ public final class PopupContent {
       PopupSize size,
       PopupPosition position,
       PopupImage image,
+      PopupVideo video,
       String title,
       String body,
       List<PopupButton> buttons,
@@ -43,12 +55,20 @@ public final class PopupContent {
       PopupTheme theme,
       Integer autoDismissSec,
       List<String> mergeTags,
-      PopupDelivery delivery) {
+      PopupDelivery delivery,
+      PopupFullscreenBackground fullscreenBackground,
+      PopupOverlay overlay,
+      PopupContentLevel contentLevel,
+      PopupWebLayout webLayout,
+      PopupSize webSize,
+      Integer webContentLevel,
+      PopupWebImage webImage) {
     this.version = version;
     this.layout = layout;
     this.size = size;
     this.position = position;
     this.image = image;
+    this.video = video;
     this.title = title;
     this.body = body;
     this.buttons = buttons;
@@ -57,10 +77,42 @@ public final class PopupContent {
     this.autoDismissSec = autoDismissSec;
     this.mergeTags = mergeTags;
     this.delivery = delivery;
+    this.fullscreenBackground = fullscreenBackground;
+    this.overlay = overlay;
+    this.contentLevel = contentLevel;
+    this.webLayout = webLayout;
+    this.webSize = webSize;
+    this.webContentLevel = webContentLevel;
+    this.webImage = webImage;
   }
 
   public PopupLayoutSpec getSpec() {
     return PopupLayoutSpec.ALL.get(layout);
+  }
+
+  public boolean hasMedia() {
+    return image != null || video != null;
+  }
+
+  public PopupFullscreenBackground getEffectiveFullscreenBackground() {
+    if (fullscreenBackground != null) {
+      return fullscreenBackground;
+    }
+    return hasMedia() ? PopupFullscreenBackground.image : PopupFullscreenBackground.color;
+  }
+
+  public boolean hasMediaBackground() {
+    return getEffectiveFullscreenBackground() == PopupFullscreenBackground.image && hasMedia();
+  }
+
+  public String getEffectiveVideoPosterUrl() {
+    if (video != null && video.posterUrl != null && !video.posterUrl.isEmpty()) {
+      return video.posterUrl;
+    }
+    if (image != null && !image.isGradient()) {
+      return image.url;
+    }
+    return null;
   }
 
   public static PopupContent tryParse(Object json) {
@@ -81,6 +133,9 @@ public final class PopupContent {
     PopupLayoutSpec spec = PopupLayoutSpec.ALL.get(layout);
     PopupSize size = PopupEnums.enumByName(PopupSize.class, map.opt("size"));
     PopupPosition position = PopupEnums.enumByName(PopupPosition.class, map.opt("position"));
+
+    PopupImage image = PopupImage.tryParse(map.opt("image"));
+    PopupVideo video = PopupVideo.tryParse(map.opt("video"));
 
     List<PopupButton> buttons = new ArrayList<>();
     JSONArray buttonList = list(map.opt("buttons"));
@@ -126,12 +181,36 @@ public final class PopupContent {
       }
     }
 
+    PopupFullscreenBackground explicitBackground =
+        PopupEnums.enumByName(PopupFullscreenBackground.class, map.opt("fullscreenBackground"));
+    PopupFullscreenBackground resolvedBackground =
+        explicitBackground != null
+            ? explicitBackground
+            : (hasMedia(image, video)
+                ? PopupFullscreenBackground.image
+                : PopupFullscreenBackground.color);
+
+    Integer webContentLevel = null;
+    Object webContentLevelRaw = map.opt("webContentLevel");
+    if (webContentLevelRaw instanceof Number n && Double.isFinite(n.doubleValue())) {
+      int level = n.intValue();
+      if (level == 1 || level == 2) {
+        webContentLevel = level;
+      }
+    }
+
+    PopupContentLevel parsedLevel = PopupContentLevel.tryParse(map.opt("contentLevel"));
+    if (parsedLevel == null) {
+      parsedLevel = PopupContentLevel.level4;
+    }
+
     return new PopupContent(
         1,
         layout,
         resolvedSize,
         resolvedPosition,
-        PopupImage.tryParse(map.opt("image")),
+        image,
+        video,
         spec.hasText ? string(map.opt("title")) : null,
         spec.hasText ? string(map.opt("body")) : null,
         buttons,
@@ -139,15 +218,20 @@ public final class PopupContent {
         PopupTheme.parse(map.opt("theme")),
         autoDismissSec,
         mergeTags,
-        PopupDelivery.tryParse(map.opt("delivery")));
+        PopupDelivery.tryParse(map.opt("delivery")),
+        resolvedBackground,
+        PopupOverlay.tryParse(map.opt("overlay")),
+        parsedLevel,
+        PopupEnums.enumByName(PopupWebLayout.class, map.opt("webLayout")),
+        PopupEnums.enumByName(PopupSize.class, map.opt("webSize")),
+        webContentLevel,
+        PopupWebImage.tryParse(map.opt("webImage")));
   }
 
-  /**
-   * True only for a number that is exactly 1, compared in its own type: {@code intValue()} would
-   * turn 1.5 or 4294967297 into 1, and narrowing a {@link BigDecimal} to a double would turn
-   * 1.0000000000000001 into 1.0. (A parser that has already rounded the literal to a double
-   * cannot be told apart, as in the JS and Dart SDKs.)
-   */
+  private static boolean hasMedia(PopupImage image, PopupVideo video) {
+    return image != null || video != null;
+  }
+
   static boolean isExactlyOne(Object value) {
     if (value instanceof BigDecimal d) {
       return d.compareTo(BigDecimal.ONE) == 0;
@@ -165,11 +249,6 @@ public final class PopupContent {
     return false;
   }
 
-  /**
-   * Whether the selected layout and size draw {@link #image}. The renderer leaves it out of a
-   * modal at {@code iab_300x250}, a bottom sheet at {@code sm} and a toast below {@code md}, so
-   * nothing should wait for it there.
-   */
   public boolean drawsImage() {
     if (image == null) {
       return false;
@@ -182,7 +261,7 @@ public final class PopupContent {
       case toast:
         return size == PopupSize.md;
       default:
-        return true; // fullscreen, banner and imageOnly always draw it
+        return true;
     }
   }
 }

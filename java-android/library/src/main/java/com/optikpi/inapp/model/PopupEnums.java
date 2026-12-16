@@ -50,6 +50,52 @@ public final class PopupEnums {
     days
   }
 
+  public enum PopupFullscreenBackground {
+    image,
+    color
+  }
+
+  public enum PopupOverlayMode {
+    solid,
+    gradient
+  }
+
+  public enum PopupContentLevel {
+    level1(1),
+    level2(2),
+    level3(3),
+    level4(4);
+
+    public final int value;
+
+    PopupContentLevel(int value) {
+      this.value = value;
+    }
+
+    public static PopupContentLevel tryParse(Object raw) {
+      if (!(raw instanceof Number n) || !Double.isFinite(n.doubleValue())) {
+        return null;
+      }
+      int level = n.intValue();
+      for (PopupContentLevel candidate : values()) {
+        if (candidate.value == level) {
+          return candidate;
+        }
+      }
+      return null;
+    }
+  }
+
+  public enum PopupWebLayout {
+    modal,
+    imageOnly
+  }
+
+  public enum PopupWebActionType {
+    url,
+    dismiss
+  }
+
   public static <T extends Enum<T>> T enumByName(Class<T> type, Object name) {
     if (!(name instanceof String)) {
       return null;

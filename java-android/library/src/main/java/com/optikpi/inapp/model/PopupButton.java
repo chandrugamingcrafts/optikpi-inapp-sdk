@@ -10,6 +10,7 @@ public final class PopupButton {
   public final String label;
   public final PopupButtonStyle style;
   public final PopupAction action;
+  public final PopupWebAction webAction;
 
   /**
    * Where this button sat in the delivered {@code content.buttons}. Buttons with an unsupported
@@ -18,11 +19,17 @@ public final class PopupButton {
    */
   public final int sourceIndex;
 
-  public PopupButton(String label, PopupButtonStyle style, PopupAction action, int sourceIndex) {
+  public PopupButton(
+      String label,
+      PopupButtonStyle style,
+      PopupAction action,
+      PopupWebAction webAction,
+      int sourceIndex) {
     this.sourceIndex = sourceIndex;
     this.label = label;
     this.style = style;
     this.action = action;
+    this.webAction = webAction;
   }
 
   public static PopupButton tryParse(Object json, int sourceIndex) {
@@ -43,6 +50,6 @@ public final class PopupButton {
     if (style == null) {
       style = PopupButtonStyle.primary;
     }
-    return new PopupButton(label, style, action, sourceIndex);
+    return new PopupButton(label, style, action, PopupWebAction.tryParse(map.opt("webAction")), sourceIndex);
   }
 }

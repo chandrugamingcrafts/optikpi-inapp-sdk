@@ -23,9 +23,12 @@ import com.optikpi.inapp.model.PopupClose;
 import com.optikpi.inapp.model.PopupContent;
 import com.optikpi.inapp.model.PopupEnums.PopupButtonStyle;
 import com.optikpi.inapp.model.PopupEnums.PopupClosePosition;
+import com.optikpi.inapp.model.PopupEnums.PopupContentLevel;
 import com.optikpi.inapp.model.PopupEnums.PopupPosition;
 import com.optikpi.inapp.model.PopupEnums.PopupSize;
 import com.optikpi.inapp.model.PopupImage;
+import com.optikpi.inapp.model.PopupOverlay;
+import com.optikpi.inapp.model.PopupEnums.PopupOverlayMode;
 
 /**
  * Draws one {@link PopupContent} over the whole screen. The layouts, sizes and spacing follow the
@@ -290,9 +293,99 @@ public final class PopupOverlayView extends FrameLayout {
     return card;
   }
 
+  private static final PopupOverlay DEFAULT_MEDIA_OVERLAY =
+      new PopupOverlay(PopupOverlayMode.solid, Color.BLACK, null, 180, null, null);
+
+  private static final int MEDIA_TEXT_COLOR = 0xFFFFFFFF;
+
+  private int[] levelWeights(PopupContentLevel level) {
+    switch (level) {
+      case level1:
+        return new int[] {0, 1};
+      case level2:
+        return new int[] {1, 2};
+      case level3:
+        return new int[] {2, 1};
+      case level4:
+      default:
+        return new int[] {1, 0};
+    }
+  }
+
+  private int modalMediaMinHeight(int width) {
+    if (desktop()) {
+      switch (content.size) {
+        case sm:
+          return dp(200);
+        case lg:
+          return dp(360);
+        case md:
+          return dp(280);
+        default:
+          return dp(250);
+      }
+    }
+    switch (content.size) {
+      case sm:
+        return width;
+      case md:
+        return Math.round(width / 0.8f);
+      case lg:
+        return Math.round(width / 0.75f);
+      default:
+        return dp(250);
+    }
+  }
+
+  private PopupOverlay mediaOverlayConfig() {
+    return content.overlay != null ? content.overlay : DEFAULT_MEDIA_OVERLAY;
+  }
+
+  private View mediaView(int placeholderArgb) {
+    return new PopupMediaView(
+        getContext(), content.video, content.image, images, placeholderArgb);
+  }
+
+  private View wrapImageTap(View child) {
+    if (content.image == null || content.image.tapAction == null) {
+      return child;
+    }
+    child.setClickable(true);
+    child.setOnClickListener(v -> callbacks.onImageTap());
+    return child;
+  }
+
+  private LinearLayout mediaContentColumn(
+      java.util.List<PopupButton> buttons, int textColor, PopupContentLevel level) {
+    int[] weights = levelWeights(level);
+    LinearLayout column = new LinearLayout(getContext());
+    column.setOrientation(LinearLayout.VERTICAL);
+    if (weights[0] > 0) {
+      column.addView(
+          new View(getContext()),
+          new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, weights[0]));
+    }
+    column.addView(textBlock(textColor));
+    View row = buttons(buttons, false, 0, textColor);
+    if (row != null) {
+      column.addView(row);
+    }
+    if (weights[1] > 0) {
+      column.addView(
+          new View(getContext()),
+          new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, weights[1]));
+    }
+    return column;
+  }
+
   private void buildModal() {
     boolean iab = content.size == PopupSize.iab_300x250;
     int width = cardWidth(content.size);
+    java.util.List<PopupButton> buttons = iab ? limit(content.buttons, 1) : content.buttons;
+    if (content.hasMediaBackground() && !iab) {
+      buildModalWithMedia(width, buttons);
+      return;
+    }
     FrameLayout card = newCard((float) content.theme.radius, 24);
     LayoutParams params;
     if (iab) {
@@ -303,9 +396,9 @@ public final class PopupOverlayView extends FrameLayout {
       ScrollView scroll = new ScrollView(getContext());
       scroll.addView(textBlock());
       inner.addView(scroll, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f));
-      View buttons = buttons(limit(content.buttons, 1), false);
-      if (buttons != null) {
-        inner.addView(buttons);
+      View buttonRow = buttons(limit(content.buttons, 1), false);
+      if (buttonRow != null) {
+        inner.addView(buttonRow);
       }
       card.addView(inner, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
       params = new LayoutParams(fixed[0], fixed[1]);
@@ -334,7 +427,45 @@ public final class PopupOverlayView extends FrameLayout {
     addCard(card, params);
   }
 
+  private void buildModalWithMedia(int width, java.util.List<PopupButton> buttons) {
+    FrameLayout card = newCard((float) content.theme.radius, 24);
+    PopupContentLevel effectiveLevel =
+        content.size == PopupSize.lg || desktop()
+            ? content.contentLevel
+            : PopupContentLevel.level4;
+    int minHeight = Math.min(modalMediaMinHeight(width), maxCardHeight());
+
+    FrameLayout mediaStack = new FrameLayout(getContext());
+    mediaStack.addView(
+        mediaView(MEDIA_TEXT_COLOR),
+        new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+    mediaStack.addView(
+        new PopupOverlayLayerView(getContext(), mediaOverlayConfig(), content.theme.overlayOpacity),
+        new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+
+    LinearLayout contentColumn = mediaContentColumn(buttons, MEDIA_TEXT_COLOR, effectiveLevel);
+    contentColumn.setMinimumHeight(minHeight);
+    contentColumn.setPadding(dp(20), dp(40), dp(20), dp(20));
+    ScrollView scroll = new ScrollView(getContext());
+    scroll.addView(
+        contentColumn,
+        new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+    mediaStack.addView(
+        wrapImageTap(scroll), new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+
+    card.addView(mediaStack, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+    addScrim();
+    addCloseButton(card, true, 0);
+    LayoutParams params = new LayoutParams(width, LayoutParams.WRAP_CONTENT);
+    params.gravity = Gravity.CENTER;
+    addCard(card, params);
+  }
+
   private void buildFullscreen() {
+    if (content.hasMediaBackground()) {
+      buildFullscreenWithMedia();
+      return;
+    }
     boolean hasImage = content.image != null;
     FrameLayout card = new FrameLayout(getContext());
     card.setBackgroundColor(content.theme.background);
@@ -358,6 +489,35 @@ public final class PopupOverlayView extends FrameLayout {
     scroll.setFillViewport(true);
     scroll.addView(column);
     card.addView(scroll, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+    addCloseButton(card, true, 0);
+    addView(card, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+  }
+
+  private void buildFullscreenWithMedia() {
+    FrameLayout card = new FrameLayout(getContext());
+    card.setClickable(true);
+    card.setBackgroundColor(content.theme.background);
+    card.setPadding(insetL, insetT, insetR, insetB);
+
+    FrameLayout stack = new FrameLayout(getContext());
+    stack.addView(
+        mediaView(MEDIA_TEXT_COLOR),
+        new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+    stack.addView(
+        new PopupOverlayLayerView(getContext(), mediaOverlayConfig(), content.theme.overlayOpacity),
+        new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+
+    LinearLayout body =
+        mediaContentColumn(content.buttons, MEDIA_TEXT_COLOR, content.contentLevel);
+    body.setPadding(dp(24), dp(48), dp(24), dp(24));
+    ScrollView scroll = new ScrollView(getContext());
+    scroll.setFillViewport(true);
+    scroll.addView(
+        body, new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+    stack.addView(
+        wrapImageTap(scroll), new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+
+    card.addView(stack, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
     addCloseButton(card, true, 0);
     addView(card, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
   }
@@ -525,15 +685,28 @@ public final class PopupOverlayView extends FrameLayout {
     boolean iab = content.size == PopupSize.iab_300x250;
     int[] size = fitRatio(cardWidth(content.size), iab ? 300.0 / 250.0 : 4.0 / 5.0);
     FrameLayout card = newCard((float) content.theme.radius, 24);
-    if (content.image != null) {
-      card.addView(
-          imageView(true), new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+    View mediaChild = imageOnlyMediaChild();
+    if (mediaChild != null) {
+      card.addView(mediaChild, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
     }
     addCloseButton(card, true, 0);
     addScrim();
     LayoutParams params = new LayoutParams(size[0], size[1]);
     params.gravity = Gravity.CENTER;
     addCard(card, params);
+  }
+
+  private View imageOnlyMediaChild() {
+    if (content.video != null) {
+      View media = mediaView(MEDIA_TEXT_COLOR);
+      media.setClickable(true);
+      media.setOnClickListener(v -> callbacks.onImageTap());
+      return media;
+    }
+    if (content.image != null) {
+      return imageView(true);
+    }
+    return null;
   }
 
   // ---- pieces ---------------------------------------------------------------------------------
@@ -561,13 +734,17 @@ public final class PopupOverlayView extends FrameLayout {
   }
 
   private View textBlock() {
+    return textBlock(content.theme.text);
+  }
+
+  private View textBlock(int textColor) {
     LinearLayout column = new LinearLayout(getContext());
     column.setOrientation(LinearLayout.VERTICAL);
     if (hasTitle()) {
-      column.addView(title(16, false));
+      column.addView(title(16, false, textColor));
     }
     if (hasBody()) {
-      View body = body(14, false);
+      View body = body(14, false, textColor);
       body.setPadding(0, dp(hasTitle() ? 6 : 0), 0, 0);
       column.addView(body);
     }
@@ -575,9 +752,13 @@ public final class PopupOverlayView extends FrameLayout {
   }
 
   private TextView title(float sp, boolean singleLine) {
+    return title(sp, singleLine, content.theme.text);
+  }
+
+  private TextView title(float sp, boolean singleLine, int textColor) {
     TextView title = new TextView(getContext());
     title.setText(content.title);
-    title.setTextColor(content.theme.text);
+    title.setTextColor(textColor);
     title.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
     title.setTypeface(title.getTypeface(), Typeface.BOLD);
     if (singleLine) {
@@ -588,9 +769,13 @@ public final class PopupOverlayView extends FrameLayout {
   }
 
   private TextView body(float sp, boolean singleLine) {
+    return body(sp, singleLine, content.theme.text);
+  }
+
+  private TextView body(float sp, boolean singleLine, int textColor) {
     TextView body = new TextView(getContext());
     body.setText(content.body);
-    body.setTextColor(withAlpha(content.theme.text, 0.8f));
+    body.setTextColor(withAlpha(textColor, 0.8f));
     body.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
     if (singleLine) {
       body.setMaxLines(1);
@@ -611,6 +796,11 @@ public final class PopupOverlayView extends FrameLayout {
 
   /** As above; a positive [maxWidth] caps how wide the row of buttons can get. */
   private View buttons(java.util.List<PopupButton> list, boolean compact, int maxWidth) {
+    return buttons(list, compact, maxWidth, content.theme.text);
+  }
+
+  private View buttons(
+      java.util.List<PopupButton> list, boolean compact, int maxWidth, int foregroundColor) {
     if (list.isEmpty()) {
       return null;
     }
@@ -635,12 +825,16 @@ public final class PopupOverlayView extends FrameLayout {
           lp.topMargin = dp(8);
         }
       }
-      container.addView(buttonView(list.get(i), index, compact), lp);
+      container.addView(buttonView(list.get(i), index, compact, foregroundColor), lp);
     }
     return container;
   }
 
   private TextView buttonView(PopupButton button, int index, boolean compact) {
+    return buttonView(button, index, compact, content.theme.text);
+  }
+
+  private TextView buttonView(PopupButton button, int index, boolean compact, int foregroundColor) {
     boolean primary = button.style == PopupButtonStyle.primary;
     TextView view = new TextView(getContext());
     view.setText(button.label.isEmpty() ? "Button" : button.label);
@@ -656,8 +850,8 @@ public final class PopupOverlayView extends FrameLayout {
       bg.setColor(content.theme.primary);
       view.setTextColor(0xFFFFFFFF);
     } else {
-      bg.setStroke(dp(1), withAlpha(content.theme.text, 0x33 / 255f));
-      view.setTextColor(content.theme.text);
+      bg.setStroke(dp(1), withAlpha(foregroundColor, 0x33 / 255f));
+      view.setTextColor(foregroundColor);
     }
     view.setBackground(bg);
     view.setClickable(true);
@@ -683,26 +877,7 @@ public final class PopupOverlayView extends FrameLayout {
       view.setClipToOutline(true);
       view.setBackground(mask);
     }
-    if (image.isGradient()) {
-      GradientDrawable gradient =
-          new GradientDrawable(GradientDrawable.Orientation.TL_BR, image.gradientColors());
-      gradient.setCornerRadius(cornerRadiusPx);
-      view.setBackground(gradient);
-    } else {
-      view.setBackgroundColor(withAlpha(content.theme.text, 0.08f));
-      android.graphics.Bitmap bitmap = images != null ? images.getCached(image.url) : null;
-      if (bitmap != null) {
-        view.setImageBitmap(bitmap);
-      } else if (images != null) {
-        images.loadAsync(
-            image.url,
-            loaded -> {
-              if (loaded != null) {
-                view.setImageBitmap(loaded);
-              }
-            });
-      }
-    }
+    PopupImageViews.bind(image, images, content.theme.text, view, cornerRadiusPx);
     if (tappable || image.tapAction != null) {
       view.setClickable(true);
       view.setOnClickListener(v -> callbacks.onImageTap());

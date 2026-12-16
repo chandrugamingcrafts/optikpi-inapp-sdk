@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+Full-bleed media backgrounds, looping muted MP4 video, animated GIF stills, overlays, and vertical content levels for fullscreen and media-backed modals (parity with the Flutter SDK and shared `contract/` fixtures).
+
 ## 0.1.0
 
 First Java Android release.

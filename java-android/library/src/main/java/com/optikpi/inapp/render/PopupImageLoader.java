@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory;
 import android.util.DisplayMetrics;
 import android.os.Handler;
 import android.os.Looper;
+import android.widget.ImageView;
 import com.optikpi.inapp.InAppLog;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -57,7 +58,7 @@ public final class PopupImageLoader {
   }
 
   /** No image is drawn bigger than the screen, so nothing needs more pixels than that. */
-  private static int maxDimensionPx() {
+  public static int maxDimensionPx() {
     DisplayMetrics metrics = Resources.getSystem().getDisplayMetrics();
     return Math.max(1, Math.max(metrics.widthPixels, metrics.heightPixels));
   }
@@ -111,6 +112,9 @@ public final class PopupImageLoader {
                         InAppLog.log("image too large, skipped: " + url);
                         return null;
                       }
+                      if (PopupImageViews.isGif(bytes)) {
+                        return null;
+                      }
                       Bitmap bitmap = decodeScaled(bytes, maxDimensionPx());
                       if (bitmap != null) {
                         cache.put(url, bitmap);
@@ -143,6 +147,66 @@ public final class PopupImageLoader {
           Bitmap result = bitmap;
           main.post(() -> listener.onLoaded(result));
         });
+  }
+
+  /** Decodes GIFs as animated drawables when supported, otherwise a scaled bitmap. */
+  public void loadIntoView(String url, int placeholderArgb, ImageView view) {
+    if (url.startsWith("gradient:")) {
+      return;
+    }
+    Bitmap cached = cache.get(url);
+    if (cached != null) {
+      view.setImageBitmap(cached);
+      return;
+    }
+    Future<Bitmap> existing = inFlight.get(url);
+    if (existing != null) {
+      executor.execute(
+          () -> {
+            try {
+              Bitmap bitmap = existing.get(TIMEOUT_SEC, TimeUnit.SECONDS);
+              if (bitmap != null) {
+                main.post(() -> view.setImageBitmap(bitmap));
+              }
+            } catch (Exception ignored) {
+              // Fall through to a direct byte download for GIFs.
+            }
+          });
+    }
+    executor.execute(
+        () -> {
+          byte[] bytes = downloadBytes(url);
+          main.post(
+              () -> {
+                if (bytes == null) {
+                  return;
+                }
+                if (!PopupImageViews.isGif(bytes)) {
+                  Bitmap bitmap = decodeScaled(bytes, maxDimensionPx());
+                  if (bitmap != null) {
+                    cache.put(url, bitmap);
+                    view.setImageBitmap(bitmap);
+                    return;
+                  }
+                }
+                PopupImageViews.applyBytes(bytes, view);
+              });
+        });
+  }
+
+  byte[] downloadBytes(String url) {
+    try {
+      Request request = new Request.Builder().url(url).get().build();
+      try (var response = client.newCall(request).execute()) {
+        if (!response.isSuccessful() || response.body() == null) {
+          return null;
+        }
+        return readBounded(response.body());
+      }
+    } catch (Exception e) {
+      InAppLog.log("image load failed: " + url);
+      return null;
+    }
   }
 
   public Bitmap awaitLoad(String url, long timeoutMs) {
