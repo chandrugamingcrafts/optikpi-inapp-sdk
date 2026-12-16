@@ -4,14 +4,14 @@ import { OptikpiInAppController } from '../src/sdk';
 import type { StorageAdapter } from '../src/storage';
 import { SDK_HEADER_VALUE } from '../src/version';
 
-function makeToken(sub: string, wid: string): string {
+function makeToken(sub: string, wid: string, exp = 9999999999): string {
   const b64 = (obj: unknown) =>
     Buffer.from(JSON.stringify(obj), 'utf-8')
       .toString('base64')
       .replace(/\+/g, '-')
       .replace(/\//g, '_')
       .replace(/=+$/, '');
-  return `${b64({ alg: 'ES256', typ: 'JWT' })}.${b64({ sub, wid, exp: 9999999999 })}.sig`;
+  return `${b64({ alg: 'ES256', typ: 'JWT' })}.${b64({ sub, wid, exp })}.sig`;
 }
 
 function createMemoryStorage(): StorageAdapter {
@@ -198,6 +198,245 @@ describe('PopupClient & fetch lifecycle', () => {
 
     // Shown id persisted under optikpi_inapp.shown
     expect(storage.getItem('optikpi_inapp.shown')).toContain('newest');
+    sdk.logout();
+  });
+
+  it('flushes open-popup click events with the refreshed player token', async () => {
+    vi.useFakeTimers();
+    const storage = createMemoryStorage();
+    const oldToken = makeToken('p1', 'w1', 9999999999);
+    const newToken = makeToken('p1', 'w1', 9999999998);
+    const eventTokens: string[] = [];
+
+    const fetchMock = vi.fn<typeof globalThis.fetch>().mockImplementation(async (url, init) => {
+      const urlStr = String(url);
+      if (urlStr.endsWith('/v1/inapp/popups')) {
+        return new Response(
+          JSON.stringify({
+            popups: [
+              {
+                id: 'pop_refresh',
+                trackingId: 'trk_refresh',
+                createdAt: '2026-10-29T10:00:00Z',
+                content: {
+                  version: 1,
+                  layout: 'modal',
+                  size: 'md',
+                  title: 'Stay open',
+                  buttons: [
+                    {
+                      label: 'Go',
+                      style: 'primary',
+                      action: { type: 'dismiss' }
+                    }
+                  ]
+                }
+              }
+            ],
+            nextCheckAfterSec: 60
+          }),
+          { status: 200 }
+        );
+      }
+      const headers = init?.headers as Record<string, string>;
+      eventTokens.push(headers['x-player-token']!);
+      return new Response(null, { status: 204 });
+    });
+
+    const sdk = new OptikpiInAppController({ storage });
+    await sdk.init({
+      apiKey: 'key',
+      playerToken: oldToken,
+      baseUrl: 'https://dev.optikpi.com/apigw',
+      fetch: fetchMock
+    });
+
+    // Let the impression debounce flush with the original token, then refresh.
+    await vi.advanceTimersByTimeAsync(2100);
+    expect(eventTokens).toEqual([oldToken]);
+
+    await sdk.setPlayerToken(newToken);
+
+    const host = document.querySelector('[data-optikpi-inapp-host]')!;
+    host.shadowRoot!.querySelector<HTMLButtonElement>('[data-testid="optikpi-button-0"]')!.click();
+    await vi.advanceTimersByTimeAsync(2100);
+
+    expect(eventTokens[eventTokens.length - 1]).toBe(newToken);
+    sdk.logout();
+    vi.useRealTimers();
+  });
+
+  it('ignores auth failures from obsolete in-flight popup fetches', async () => {
+    let resolveFirst!: (value: Response) => void;
+    let firstStarted!: () => void;
+    const firstStartedPromise = new Promise<void>((resolve) => {
+      firstStarted = resolve;
+    });
+    const firstFetch = new Promise<Response>((resolve) => {
+      resolveFirst = resolve;
+    });
+
+    const fetchMock = vi.fn<typeof globalThis.fetch>().mockImplementation((url) => {
+      const urlStr = String(url);
+      if (urlStr.endsWith('/v1/inapp/popups')) {
+        if (fetchMock.mock.calls.filter(([u]) => String(u).endsWith('/v1/inapp/popups')).length === 1) {
+          firstStarted();
+          return firstFetch;
+        }
+        return Promise.resolve(
+          new Response(JSON.stringify({ popups: [], nextCheckAfterSec: 60 }), { status: 200 })
+        );
+      }
+      return Promise.resolve(new Response(null, { status: 204 }));
+    });
+
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const sdk = new OptikpiInAppController({ storage: createMemoryStorage() });
+
+    const initPromise = sdk.init({
+      apiKey: 'key',
+      playerToken: makeToken('p1', 'w1'),
+      baseUrl: 'https://dev.optikpi.com/apigw',
+      fetch: fetchMock
+    });
+
+    await firstStartedPromise;
+    expect(fetchMock.mock.calls.filter(([u]) => String(u).endsWith('/v1/inapp/popups'))).toHaveLength(1);
+
+    await sdk.setPlayerToken(makeToken('p1', 'w1'));
+    expect(fetchMock.mock.calls.filter(([u]) => String(u).endsWith('/v1/inapp/popups'))).toHaveLength(2);
+
+    resolveFirst(new Response('', { status: 403 }));
+    await initPromise;
+
+    // Late 403 from the obsolete fetch must not pause the refreshed session.
+    await sdk.setPlayerToken(makeToken('p1', 'w1'));
+    expect(fetchMock.mock.calls.filter(([u]) => String(u).endsWith('/v1/inapp/popups'))).toHaveLength(3);
+    sdk.logout();
+  });
+
+  it('flushes queued events on visible even when popup fetch is throttled', async () => {
+    let nowMs = 1_000_000;
+    const storage = createMemoryStorage();
+    let eventPostCount = 0;
+    let resolveFailedPost!: () => void;
+    const failedPostSeen = new Promise<void>((resolve) => {
+      resolveFailedPost = resolve;
+    });
+    let resolveRetryPost!: () => void;
+    const retryPostSeen = new Promise<void>((resolve) => {
+      resolveRetryPost = resolve;
+    });
+
+    const fetchMock = vi.fn<typeof globalThis.fetch>().mockImplementation(async (url, init) => {
+      const urlStr = String(url);
+      if (urlStr.endsWith('/v1/inapp/popups')) {
+        return new Response(
+          JSON.stringify({
+            popups: [
+              {
+                id: 'pop_vis',
+                trackingId: 'trk_vis',
+                createdAt: '2026-10-29T10:00:00Z',
+                content: {
+                  version: 1,
+                  layout: 'modal',
+                  size: 'md',
+                  title: 'Hi',
+                  buttons: [
+                    {
+                      label: 'Ok',
+                      style: 'primary',
+                      action: { type: 'dismiss' }
+                    }
+                  ]
+                }
+              }
+            ],
+            nextCheckAfterSec: 86_400
+          }),
+          { status: 200 }
+        );
+      }
+      eventPostCount += 1;
+      if (eventPostCount === 1) {
+        resolveFailedPost();
+        return new Response('', { status: 500 });
+      }
+      resolveRetryPost();
+      return new Response(null, { status: 204 });
+    });
+
+    const sdk = new OptikpiInAppController({
+      storage,
+      now: () => nowMs
+    });
+
+    await sdk.init({
+      apiKey: 'key',
+      playerToken: makeToken('p1', 'w1'),
+      baseUrl: 'https://dev.optikpi.com/apigw',
+      fetch: fetchMock
+    });
+
+    const host = document.querySelector('[data-optikpi-inapp-host]')!;
+    host.shadowRoot!.querySelector<HTMLButtonElement>('[data-testid="optikpi-button-0"]')!.click();
+
+    // Immediate flush via pagehide while "offline" leaves events queued.
+    window.dispatchEvent(new Event('pagehide'));
+    await failedPostSeen;
+    expect(eventPostCount).toBe(1);
+
+    // Become visible again before nextCheckAfterSec — fetch is throttled, flush must still run.
+    nowMs += 60_000;
+    Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+    await retryPostSeen;
+
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/v1/inapp/popups'))).toHaveLength(
+      1
+    );
+    expect(eventPostCount).toBeGreaterThan(1);
+    sdk.logout();
+  });
+
+  it('does not advance fetch cooldown when a due GET fails', async () => {
+    let nowMs = 1_000_000;
+    const fetchMock = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ popups: [], nextCheckAfterSec: 86_400 }), { status: 200 })
+      )
+      .mockRejectedValueOnce(new TypeError('network error'))
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ popups: [], nextCheckAfterSec: 60 }), { status: 200 })
+      );
+
+    const sdk = new OptikpiInAppController({
+      storage: createMemoryStorage(),
+      now: () => nowMs
+    });
+
+    await sdk.init({
+      apiKey: 'key',
+      playerToken: makeToken('p1', 'w1'),
+      baseUrl: 'https://dev.optikpi.com/apigw',
+      fetch: fetchMock
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // Interval elapsed → due fetch fails with a network error.
+    nowMs += 86_400_000;
+    Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+    await Promise.resolve();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    // Still due after the failure — next visibility should retry, not wait another 24h.
+    nowMs += 1_000;
+    document.dispatchEvent(new Event('visibilitychange'));
+    await Promise.resolve();
+    expect(fetchMock).toHaveBeenCalledTimes(3);
     sdk.logout();
   });
 

@@ -49,6 +49,8 @@ export class OptikpiInAppController {
     if (this.doc.visibilityState === 'hidden') {
       void this.flushEvents({ keepalive: true });
     } else if (this.doc.visibilityState === 'visible') {
+      // Foreground is an explicit flush point, independent of popup fetch throttle.
+      void this.flushEvents();
       void this.fetchAndShowIfDue();
     }
   };
@@ -207,13 +209,15 @@ export class OptikpiInAppController {
   private async fetchAndShow(): Promise<void> {
     if (!this.context || !this.client || this.authPaused) return;
     const currentContext = this.context;
-    this.lastFetchAtMs = this.now();
 
     try {
       const result = await this.client.fetchPopups(currentContext);
       // Guard against logout or player switch mid-flight
       if (this.context !== currentContext) return;
 
+      // Cooldown starts only after a successful response so failed due fetches
+      // can retry at the next fetch moment instead of inheriting the prior interval.
+      this.lastFetchAtMs = this.now();
       this.nextCheckAfterSec = clampNextCheckAfterSec(result.nextCheckAfterSec);
       await this.flushEvents();
       if (this.authPaused || this.context !== currentContext) return;
@@ -224,8 +228,11 @@ export class OptikpiInAppController {
       }
     } catch (error) {
       if (error instanceof PopupHttpError && error.isAuthFailure) {
-        this.authPaused = true;
-        logWarn(`fetch refused with ${error.status}; pausing until new playerToken`);
+        // Ignore auth failures from obsolete in-flight requests after token/context replacement.
+        if (this.context === currentContext) {
+          this.authPaused = true;
+          logWarn(`fetch refused with ${error.status}; pausing until new playerToken`);
+        }
         return;
       }
       logDebug('fetch failed silently', error);
@@ -303,26 +310,50 @@ export class OptikpiInAppController {
     );
   }
 
-  private trackEvent(event: PopupEvent, context: RequestContext): void {
+  private trackEvent(event: PopupEvent, ownerContext: RequestContext): void {
     const enqueued = this.eventQueue.enqueue(event, {
-      workspaceId: context.workspaceId,
-      playerId: context.playerId
+      workspaceId: ownerContext.workspaceId,
+      playerId: ownerContext.playerId
     });
-    if (enqueued && this.client && !this.authPaused) {
-      this.eventQueue.scheduleFlush(this.client, context, () => {
+    if (!enqueued || !this.client || this.authPaused) return;
+
+    // Keep the event's original owner, but authenticate with the active session
+    // for that owner so a mid-popup token refresh does not flush with a stale token.
+    const flushContext = this.activeContextForOwner(ownerContext);
+    if (!flushContext) return;
+
+    this.eventQueue.scheduleFlush(this.client, flushContext, () => {
+      if (this.context === flushContext) {
         this.authPaused = true;
-      });
+      }
+    });
+  }
+
+  private activeContextForOwner(owner: {
+    workspaceId: string;
+    playerId: string;
+  }): RequestContext | null {
+    if (
+      this.context &&
+      this.context.workspaceId === owner.workspaceId &&
+      this.context.playerId === owner.playerId
+    ) {
+      return this.context;
     }
+    return null;
   }
 
   private async flushEvents(options?: { keepalive?: boolean }): Promise<void> {
     if (!this.context || !this.client || this.authPaused) return;
+    const currentContext = this.context;
     try {
-      await this.eventQueue.flush(this.client, this.context, options);
+      await this.eventQueue.flush(this.client, currentContext, options);
     } catch (error) {
       if (error instanceof PopupHttpError && error.isAuthFailure) {
-        this.authPaused = true;
-        logWarn(`event ingest refused with ${error.status}; pausing until new playerToken`);
+        if (this.context === currentContext) {
+          this.authPaused = true;
+          logWarn(`event ingest refused with ${error.status}; pausing until new playerToken`);
+        }
       }
     }
   }
