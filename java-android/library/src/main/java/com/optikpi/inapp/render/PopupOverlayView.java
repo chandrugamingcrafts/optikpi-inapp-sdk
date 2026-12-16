@@ -507,7 +507,6 @@ public final class PopupOverlayView extends FrameLayout {
     FrameLayout card = new FrameLayout(getContext());
     card.setClickable(true);
     card.setBackgroundColor(content.theme.background);
-    card.setPadding(insetL, insetT, insetR, insetB);
 
     FrameLayout stack = new FrameLayout(getContext());
     stack.addView(
@@ -519,7 +518,8 @@ public final class PopupOverlayView extends FrameLayout {
 
     LinearLayout body =
         mediaContentColumn(content.buttons, MEDIA_TEXT_COLOR, content.contentLevel);
-    body.setPadding(dp(24), dp(48), dp(24), dp(24));
+    body.setPadding(
+        dp(24) + insetL, dp(48) + insetT, dp(24) + insetR, dp(24) + insetB);
     ScrollView scroll = new ScrollView(getContext());
     scroll.setFillViewport(true);
     scroll.addView(
@@ -527,7 +527,7 @@ public final class PopupOverlayView extends FrameLayout {
     stack.addView(scroll, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
     card.addView(stack, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
-    addCloseButton(card, true, 0);
+    addCloseButton(card, true, 0, true);
     addView(card, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
   }
 
@@ -897,17 +897,30 @@ public final class PopupOverlayView extends FrameLayout {
 
   /** The reference's CloseButton: a 24 dp circle 8 dp in from the corner, in a 40 dp tap target. */
   private void addCloseButton(FrameLayout card, boolean dark, int topMarginPx) {
+    addCloseButton(card, dark, topMarginPx, false);
+  }
+
+  /** @param windowInsets when true, offset the close control by the overlay's system-bar insets */
+  private void addCloseButton(
+      FrameLayout card, boolean dark, int topMarginPx, boolean windowInsets) {
     PopupClose close = content.close;
     if (!close.show) {
       return;
     }
     FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(dp(40), dp(40));
     // Physical sides: the contract's topLeft and topRight do not swap under an RTL layout.
-    lp.gravity =
-        close.position == PopupClosePosition.topLeft
-            ? (Gravity.TOP | Gravity.LEFT)
-            : (Gravity.TOP | Gravity.RIGHT);
-    lp.topMargin = topMarginPx;
+    boolean topLeft = close.position == PopupClosePosition.topLeft;
+    lp.gravity = topLeft ? (Gravity.TOP | Gravity.LEFT) : (Gravity.TOP | Gravity.RIGHT);
+    if (windowInsets) {
+      lp.topMargin = topMarginPx + insetT;
+      if (topLeft) {
+        lp.leftMargin = insetL;
+      } else {
+        lp.rightMargin = insetR;
+      }
+    } else {
+      lp.topMargin = topMarginPx;
+    }
     card.addView(closeTarget(dark), lp);
   }
 
