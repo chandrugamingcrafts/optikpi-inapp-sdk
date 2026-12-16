@@ -27,6 +27,7 @@ public final class PopupImageViews {
       return;
     }
     view.setBackgroundColor(withAlpha(placeholderArgb, 0.08f));
+    int bindToken = loader != null ? loader.beginBind(view) : 0;
     Bitmap cached = loader != null ? loader.getCached(image.url) : null;
     if (cached != null) {
       view.setImageBitmap(cached);
@@ -34,11 +35,11 @@ public final class PopupImageViews {
     }
     byte[] cachedBytes = loader != null ? loader.getCachedBytes(image.url) : null;
     if (cachedBytes != null) {
-      loader.decodeAndApplyToView(image.url, cachedBytes, view);
+      loader.decodeAndApplyToView(image.url, cachedBytes, view, bindToken);
       return;
     }
     if (loader != null) {
-      loader.loadIntoView(image.url, placeholderArgb, view);
+      loader.loadIntoView(image.url, placeholderArgb, view, bindToken);
     }
   }
 

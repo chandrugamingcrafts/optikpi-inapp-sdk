@@ -6,11 +6,15 @@ import android.graphics.BitmapFactory;
 import android.graphics.drawable.AnimatedImageDrawable;
 import android.graphics.drawable.Drawable;
 import android.util.DisplayMetrics;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.widget.ImageView;
 import com.optikpi.inapp.InAppLog;
+import java.util.Collections;
 import java.util.Map;
+import java.util.WeakHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -24,6 +28,9 @@ import okio.BufferedSource;
 /** Loads a pop-up's image over HTTP(S) into a small bounded in-memory cache. */
 public final class PopupImageLoader {
   private static final long TIMEOUT_SEC = 8;
+  private static final AtomicInteger BIND_SEQ = new AtomicInteger();
+  private final Map<ImageView, Integer> bindTokens =
+      Collections.synchronizedMap(new WeakHashMap<>());
 
   public interface Listener {
     /** Called on the main thread. {@code bitmap} is null when the image can't be loaded. */
@@ -95,6 +102,35 @@ public final class PopupImageLoader {
     return bytesCache.get(url);
   }
 
+  /** Bumps the bind generation for [view] so older async results are ignored. */
+  public int beginBind(ImageView view) {
+    int token = BIND_SEQ.incrementAndGet();
+    bindTokens.put(view, token);
+    return token;
+  }
+
+  private boolean bindStillValid(ImageView view, int token) {
+    Integer current = bindTokens.get(view);
+    return current != null && current == token;
+  }
+
+  private static boolean gifUsesAnimatedDrawable(byte[] bytes) {
+    return PopupImageViews.isGif(bytes) && Build.VERSION.SDK_INT >= 28;
+  }
+
+  private Bitmap cacheBitmapFromBytes(String url, byte[] bytes) {
+    try {
+      Bitmap bitmap = decodeScaled(bytes, maxDimensionPx());
+      if (bitmap != null) {
+        cache.put(url, bitmap);
+      }
+      return bitmap;
+    } catch (OutOfMemoryError e) {
+      InAppLog.log("image decode failed: " + url);
+      return null;
+    }
+  }
+
   /** Null for a {@code gradient:} url, which is drawn and never loaded. */
   public Future<Bitmap> load(String url) {
     if (url.startsWith("gradient:")) {
@@ -114,14 +150,10 @@ public final class PopupImageLoader {
                     if (bytes == null) {
                       return null;
                     }
-                    if (PopupImageViews.isGif(bytes)) {
+                    if (gifUsesAnimatedDrawable(bytes)) {
                       return null;
                     }
-                    Bitmap bitmap = decodeScaled(bytes, maxDimensionPx());
-                    if (bitmap != null) {
-                      cache.put(url, bitmap);
-                    }
-                    return bitmap;
+                    return cacheBitmapFromBytes(url, bytes);
                   } catch (Exception | OutOfMemoryError e) {
                     InAppLog.log("image load failed: " + url);
                     return null;
@@ -179,18 +211,20 @@ public final class PopupImageLoader {
   }
 
   /** Decodes GIFs as animated drawables when supported, otherwise a scaled bitmap. */
-  public void loadIntoView(String url, int placeholderArgb, ImageView view) {
+  public void loadIntoView(String url, int placeholderArgb, ImageView view, int bindToken) {
     if (url.startsWith("gradient:")) {
       return;
     }
     Bitmap cached = cache.get(url);
     if (cached != null) {
-      view.setImageBitmap(cached);
+      if (bindStillValid(view, bindToken)) {
+        view.setImageBitmap(cached);
+      }
       return;
     }
     byte[] cachedBytes = bytesCache.get(url);
     if (cachedBytes != null) {
-      decodeAndApplyToView(url, cachedBytes, view);
+      decodeAndApplyToView(url, cachedBytes, view, bindToken);
       return;
     }
     Future<byte[]> bytesFuture = bytesInFlight.get(url);
@@ -206,7 +240,12 @@ public final class PopupImageLoader {
               bytes = bytesCache.get(url);
               Bitmap bitmap = cache.get(url);
               if (bitmap != null) {
-                main.post(() -> view.setImageBitmap(bitmap));
+                main.post(
+                    () -> {
+                      if (bindStillValid(view, bindToken)) {
+                        view.setImageBitmap(bitmap);
+                      }
+                    });
                 return;
               }
             }
@@ -222,36 +261,35 @@ public final class PopupImageLoader {
             return;
           }
           DecodedStill decoded = decodeStill(url, result);
-          main.post(() -> applyDecoded(view, decoded));
+          main.post(() -> applyDecoded(view, decoded, bindToken));
         });
   }
 
-  void decodeAndApplyToView(String url, byte[] bytes, ImageView view) {
+  void decodeAndApplyToView(String url, byte[] bytes, ImageView view, int bindToken) {
     executor.execute(
         () -> {
           DecodedStill decoded = decodeStill(url, bytes);
-          main.post(() -> applyDecoded(view, decoded));
+          main.post(() -> applyDecoded(view, decoded, bindToken));
         });
   }
 
   private DecodedStill decodeStill(String url, byte[] bytes) {
-    try {
-      if (PopupImageViews.isGif(bytes)) {
+    if (gifUsesAnimatedDrawable(bytes)) {
+      try {
         Drawable drawable = PopupImageViews.decodeGifDrawable(bytes);
         return DecodedStill.drawable(drawable);
+      } catch (Exception | OutOfMemoryError e) {
+        InAppLog.log("image decode failed: " + url);
       }
-      Bitmap bitmap = decodeScaled(bytes, maxDimensionPx());
-      if (bitmap != null) {
-        cache.put(url, bitmap);
-        return DecodedStill.bitmap(bitmap);
-      }
-    } catch (Exception | OutOfMemoryError e) {
-      InAppLog.log("image decode failed: " + url);
     }
-    return DecodedStill.empty();
+    Bitmap bitmap = cacheBitmapFromBytes(url, bytes);
+    return bitmap != null ? DecodedStill.bitmap(bitmap) : DecodedStill.empty();
   }
 
-  private static void applyDecoded(ImageView view, DecodedStill decoded) {
+  private void applyDecoded(ImageView view, DecodedStill decoded, int bindToken) {
+    if (!bindStillValid(view, bindToken)) {
+      return;
+    }
     if (decoded.bitmap != null) {
       view.setImageBitmap(decoded.bitmap);
       return;
@@ -311,18 +349,17 @@ public final class PopupImageLoader {
     }
     try {
       byte[] bytes = bytesFuture.get(timeoutMs, TimeUnit.MILLISECONDS);
-      if (bytes == null || PopupImageViews.isGif(bytes)) {
+      if (bytes == null) {
+        return null;
+      }
+      if (gifUsesAnimatedDrawable(bytes)) {
         return null;
       }
       Bitmap cached = cache.get(url);
       if (cached != null) {
         return cached;
       }
-      Bitmap bitmap = decodeScaled(bytes, maxDimensionPx());
-      if (bitmap != null) {
-        cache.put(url, bitmap);
-      }
-      return bitmap;
+      return cacheBitmapFromBytes(url, bytes);
     } catch (Exception e) {
       InAppLog.log("image still loading after " + (timeoutMs / 1000) + " s: " + url);
       return null;
