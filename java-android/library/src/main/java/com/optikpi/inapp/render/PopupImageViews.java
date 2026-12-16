@@ -34,7 +34,7 @@ public final class PopupImageViews {
     }
     byte[] cachedBytes = loader != null ? loader.getCachedBytes(image.url) : null;
     if (cachedBytes != null) {
-      applyBytes(cachedBytes, view);
+      loader.decodeAndApplyToView(image.url, cachedBytes, view);
       return;
     }
     if (loader != null) {

@@ -7,6 +7,7 @@ import androidx.media3.common.MediaItem;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
 import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.ui.AspectRatioFrameLayout;
 import androidx.media3.ui.PlayerView;
 import com.optikpi.inapp.model.PopupVideo;
 
@@ -14,6 +15,9 @@ import com.optikpi.inapp.model.PopupVideo;
 public final class PopupVideoPlayerView extends FrameLayout {
   public interface Listener {
     void onError();
+
+    /** The first video frame was rendered and can replace a poster still. */
+    void onFirstFrame();
   }
 
   private final PopupVideo video;
@@ -26,6 +30,7 @@ public final class PopupVideoPlayerView extends FrameLayout {
     this.listener = listener;
     PlayerView surface = new PlayerView(context);
     surface.setUseController(false);
+    surface.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_ZOOM);
     surface.setLayoutParams(
         new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
     addView(surface);
@@ -40,6 +45,13 @@ public final class PopupVideoPlayerView extends FrameLayout {
           public void onPlayerError(PlaybackException error) {
             if (listener != null) {
               listener.onError();
+            }
+          }
+
+          @Override
+          public void onRenderedFirstFrame() {
+            if (listener != null) {
+              listener.onFirstFrame();
             }
           }
         });

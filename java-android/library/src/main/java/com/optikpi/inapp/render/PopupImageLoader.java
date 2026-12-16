@@ -3,6 +3,8 @@ package com.optikpi.inapp.render;
 import android.graphics.Bitmap;
 import android.content.res.Resources;
 import android.graphics.BitmapFactory;
+import android.graphics.drawable.AnimatedImageDrawable;
+import android.graphics.drawable.Drawable;
 import android.util.DisplayMetrics;
 import android.os.Handler;
 import android.os.Looper;
@@ -33,7 +35,7 @@ public final class PopupImageLoader {
   private final Handler main = new Handler(Looper.getMainLooper());
   private final Map<String, Future<Bitmap>> inFlight = new ConcurrentHashMap<>();
   private final Map<String, Future<byte[]>> bytesInFlight = new ConcurrentHashMap<>();
-  private final Map<String, byte[]> bytesCache = new ConcurrentHashMap<>();
+  private final BoundedBytesCache bytesCache = new BoundedBytesCache();
   private final BoundedBitmapCache cache = new BoundedBitmapCache();
 
   public PopupImageLoader() {
@@ -188,7 +190,7 @@ public final class PopupImageLoader {
     }
     byte[] cachedBytes = bytesCache.get(url);
     if (cachedBytes != null) {
-      PopupImageViews.applyBytes(cachedBytes, view);
+      decodeAndApplyToView(url, cachedBytes, view);
       return;
     }
     Future<byte[]> bytesFuture = bytesInFlight.get(url);
@@ -216,22 +218,72 @@ public final class PopupImageLoader {
             return;
           }
           byte[] result = bytes;
-          main.post(
-              () -> {
-                if (result == null) {
-                  return;
-                }
-                if (!PopupImageViews.isGif(result)) {
-                  Bitmap bitmap = decodeScaled(result, maxDimensionPx());
-                  if (bitmap != null) {
-                    cache.put(url, bitmap);
-                    view.setImageBitmap(bitmap);
-                    return;
-                  }
-                }
-                PopupImageViews.applyBytes(result, view);
-              });
+          if (result == null) {
+            return;
+          }
+          DecodedStill decoded = decodeStill(url, result);
+          main.post(() -> applyDecoded(view, decoded));
         });
+  }
+
+  void decodeAndApplyToView(String url, byte[] bytes, ImageView view) {
+    executor.execute(
+        () -> {
+          DecodedStill decoded = decodeStill(url, bytes);
+          main.post(() -> applyDecoded(view, decoded));
+        });
+  }
+
+  private DecodedStill decodeStill(String url, byte[] bytes) {
+    try {
+      if (PopupImageViews.isGif(bytes)) {
+        Drawable drawable = PopupImageViews.decodeGifDrawable(bytes);
+        return DecodedStill.drawable(drawable);
+      }
+      Bitmap bitmap = decodeScaled(bytes, maxDimensionPx());
+      if (bitmap != null) {
+        cache.put(url, bitmap);
+        return DecodedStill.bitmap(bitmap);
+      }
+    } catch (Exception | OutOfMemoryError e) {
+      InAppLog.log("image decode failed: " + url);
+    }
+    return DecodedStill.empty();
+  }
+
+  private static void applyDecoded(ImageView view, DecodedStill decoded) {
+    if (decoded.bitmap != null) {
+      view.setImageBitmap(decoded.bitmap);
+      return;
+    }
+    if (decoded.drawable != null) {
+      view.setImageDrawable(decoded.drawable);
+      if (decoded.drawable instanceof AnimatedImageDrawable animated) {
+        animated.start();
+      }
+    }
+  }
+
+  private static final class DecodedStill {
+    final Bitmap bitmap;
+    final Drawable drawable;
+
+    private DecodedStill(Bitmap bitmap, Drawable drawable) {
+      this.bitmap = bitmap;
+      this.drawable = drawable;
+    }
+
+    static DecodedStill bitmap(Bitmap bitmap) {
+      return new DecodedStill(bitmap, null);
+    }
+
+    static DecodedStill drawable(Drawable drawable) {
+      return new DecodedStill(null, drawable);
+    }
+
+    static DecodedStill empty() {
+      return new DecodedStill(null, null);
+    }
   }
 
   byte[] downloadBytes(String url) {

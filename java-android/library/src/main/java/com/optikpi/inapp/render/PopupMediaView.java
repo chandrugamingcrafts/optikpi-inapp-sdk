@@ -34,20 +34,17 @@ public final class PopupMediaView extends FrameLayout {
     this.placeholderArgb = placeholderArgb;
     imageView = new ImageView(context);
     imageView.setScaleType(ImageView.ScaleType.CENTER_CROP);
-    addView(imageView, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
-    bindImage(posterOrImage());
     maybeStartVideo();
+    addView(imageView, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+    bindImage(initialStill());
   }
 
   @Nullable
-  private PopupImage posterOrImage() {
-    if (image != null) {
-      return image;
-    }
+  private PopupImage initialStill() {
     if (video != null && video.posterUrl != null && !video.posterUrl.isEmpty()) {
       return new PopupImage(video.posterUrl, null, null, null);
     }
-    return null;
+    return image;
   }
 
   private void bindImage(@Nullable PopupImage still) {
@@ -67,17 +64,26 @@ public final class PopupMediaView extends FrameLayout {
         new PopupVideoPlayerView(
             getContext(),
             video,
-            () -> {
-              videoFailed = true;
-              if (playerView != null) {
-                removeView(playerView);
-                playerView = null;
+            new PopupVideoPlayerView.Listener() {
+              @Override
+              public void onError() {
+                videoFailed = true;
+                if (playerView != null) {
+                  removeView(playerView);
+                  playerView = null;
+                }
+                imageView.setVisibility(VISIBLE);
+                if (image != null) {
+                  bindImage(image);
+                }
               }
-              if (image != null) {
-                bindImage(image);
+
+              @Override
+              public void onFirstFrame() {
+                imageView.setVisibility(GONE);
               }
             });
-    addView(playerView, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+    addView(playerView, 0, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
   }
 
   public View getImageView() {
