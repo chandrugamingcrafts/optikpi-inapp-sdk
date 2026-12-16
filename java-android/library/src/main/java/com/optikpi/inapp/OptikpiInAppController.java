@@ -592,12 +592,28 @@ public final class OptikpiInAppController {
       next =
           ShowRules.pickPopupToShow(
               s.getWaiting(), shownIds, route, s.blockedRoutes, Instant.now());
-      // Only an image the selected layout and size will draw is worth waiting for.
-      if (next != null
-          && inForeground
-          && next.content.drawsImage()
-          && !next.content.image.isGradient()) {
-        images.awaitLoad(next.content.image.url, IMAGE_WAIT_MS);
+      if (next != null && inForeground) {
+        PopupContent content = next.content;
+        String waitUrl = null;
+        if (content.video != null) {
+          waitUrl = content.getEffectiveVideoPosterUrl();
+          if (waitUrl != null && waitUrl.startsWith("gradient:")) {
+            waitUrl = null;
+          }
+          if (content.image != null
+              && !content.image.isGradient()
+              && waitUrl != null
+              && !waitUrl.equals(content.image.url)) {
+            images.load(content.image.url);
+          }
+        } else if (content.drawsImage()
+            && content.image != null
+            && !content.image.isGradient()) {
+          waitUrl = content.image.url;
+        }
+        if (waitUrl != null) {
+          images.awaitLoad(waitUrl, IMAGE_WAIT_MS);
+        }
       }
     } catch (Exception e) {
       InAppLog.log("pick failed: " + e);

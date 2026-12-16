@@ -710,6 +710,11 @@ public final class PopupOverlayView extends FrameLayout {
       View media = mediaView(MEDIA_TEXT_COLOR);
       media.setClickable(true);
       media.setOnClickListener(v -> callbacks.onImageTap());
+      if (content.image != null
+          && content.image.alt != null
+          && !content.image.alt.isEmpty()) {
+        media.setContentDescription(content.image.alt);
+      }
       return media;
     }
     if (content.image != null) {
