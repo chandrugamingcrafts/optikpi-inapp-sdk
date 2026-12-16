@@ -432,20 +432,64 @@ class _PopupMediaViewState extends State<PopupMediaView> {
   }
 }
 
-/// Renders a [PopupOverlay] (solid colour or linear gradient from structured fields) at the
-/// effective opacity (`overlay.opacity ?? fallbackOpacity`), ignoring pointer events.
+/// Renders a [PopupOverlay] (solid colour or linear gradient from structured fields or `css`) at
+/// the effective opacity (`overlay.opacity ?? fallbackOpacity`), ignoring pointer events.
 class PopupOverlayLayer extends StatelessWidget {
   const PopupOverlayLayer({super.key, required this.overlay, required this.fallbackOpacity});
 
   final PopupOverlay overlay;
   final double fallbackOpacity;
 
+  static final RegExp _anglePattern = RegExp(r'(-?\d+(?:\.\d+)?)deg', caseSensitive: false);
+  static final RegExp _cssColorTokenPattern = RegExp(
+    r'rgba?\([^)]+\)|#[0-9a-fA-F]{3,8}|\btransparent\b',
+    caseSensitive: false,
+  );
+
+  ({PopupOverlayMode mode, List<Color> colors, double angle}) _resolveOverlay() {
+    final css = overlay.css?.trim();
+    if (css != null && css.isNotEmpty) {
+      if (css.toLowerCase().contains('gradient')) {
+        final parsedColors =
+            _cssColorTokenPattern
+                .allMatches(css)
+                .map((m) => parsePopupOverlayColor(m.group(0)))
+                .whereType<Color>()
+                .toList();
+        if (parsedColors.length >= 2) {
+          final angleMatch = _anglePattern.firstMatch(css);
+          final parsedAngle =
+              angleMatch != null ? double.tryParse(angleMatch.group(1)!) : null;
+          return (
+            mode: PopupOverlayMode.gradient,
+            colors: parsedColors,
+            angle: parsedAngle ?? overlay.angle,
+          );
+        }
+      } else {
+        final parsedSolid = parsePopupOverlayColor(css);
+        if (parsedSolid != null) {
+          return (mode: PopupOverlayMode.solid, colors: [parsedSolid], angle: overlay.angle);
+        }
+      }
+    }
+    return (
+      mode: overlay.mode,
+      colors:
+          overlay.mode == PopupOverlayMode.gradient
+              ? [overlay.color, overlay.endColor ?? const Color(0x00000000)]
+              : [overlay.color],
+      angle: overlay.angle,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final opacity = (overlay.opacity ?? fallbackOpacity).clamp(0.0, 1.0);
+    final resolved = _resolveOverlay();
     final Widget fill;
-    if (overlay.mode == PopupOverlayMode.gradient) {
-      final radians = overlay.angle * math.pi / 180.0;
+    if (resolved.mode == PopupOverlayMode.gradient && resolved.colors.length >= 2) {
+      final radians = resolved.angle * math.pi / 180.0;
       final dx = math.sin(radians);
       final dy = -math.cos(radians);
       fill = LayoutBuilder(
@@ -469,7 +513,7 @@ class PopupOverlayLayer extends StatelessWidget {
               gradient: LinearGradient(
                 begin: Alignment(-ax, -ay),
                 end: Alignment(ax, ay),
-                colors: [overlay.color, overlay.endColor ?? const Color(0x00000000)],
+                colors: resolved.colors,
               ),
             ),
             child: const SizedBox.expand(),
@@ -477,7 +521,7 @@ class PopupOverlayLayer extends StatelessWidget {
         },
       );
     } else {
-      fill = ColoredBox(color: overlay.color, child: const SizedBox.expand());
+      fill = ColoredBox(color: resolved.colors.first, child: const SizedBox.expand());
     }
     return IgnorePointer(child: Opacity(opacity: opacity, child: fill));
   }
