@@ -113,7 +113,17 @@ public final class PopupContent {
     if (layout == PopupLayout.imageOnly) {
       return true;
     }
-    return hasMediaBackground();
+    if (!hasMediaBackground()) {
+      return false;
+    }
+    switch (layout) {
+      case fullscreen:
+        return true;
+      case modal:
+        return size != PopupSize.iab_300x250;
+      default:
+        return false;
+    }
   }
 
   public String getEffectiveVideoPosterUrl() {

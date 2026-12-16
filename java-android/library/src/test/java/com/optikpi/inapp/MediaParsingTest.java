@@ -143,5 +143,44 @@ public class MediaParsingTest {
                 }
                 """));
     assertTrue(imageOnly.rendersVideoMedia());
+
+    PopupContent iabModal =
+        PopupContent.tryParse(
+            new JSONObject(
+                """
+                {
+                  "layout": "modal",
+                  "size": "iab_300x250",
+                  "image": { "url": "https://cdn.example/img.jpg" },
+                  "video": { "url": "https://cdn.example/v.mp4" }
+                }
+                """));
+    assertFalse(iabModal.rendersVideoMedia());
+
+    PopupContent toast =
+        PopupContent.tryParse(
+            new JSONObject(
+                """
+                {
+                  "layout": "toast",
+                  "size": "sm",
+                  "image": { "url": "https://cdn.example/img.jpg" },
+                  "video": { "url": "https://cdn.example/v.mp4" }
+                }
+                """));
+    assertFalse(toast.rendersVideoMedia());
+
+    PopupContent mediaModal =
+        PopupContent.tryParse(
+            new JSONObject(
+                """
+                {
+                  "layout": "modal",
+                  "size": "md",
+                  "image": { "url": "https://cdn.example/img.jpg" },
+                  "video": { "url": "https://cdn.example/v.mp4" }
+                }
+                """));
+    assertTrue(mediaModal.rendersVideoMedia());
   }
 }
