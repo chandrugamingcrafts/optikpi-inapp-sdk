@@ -22,7 +22,7 @@ import org.robolectric.RobolectricTestRunner;
 public class MediaParsingTest {
   @Test
   public void modalVideoFixture() throws Exception {
-    JSONObject json = ContractFixtures.readObject("layouts/modal-video.json");
+    JSONObject json = ContractFixtures.readObject("media-layouts/modal-video.json");
     PopupContent content = PopupContent.tryParse(json);
     assertNotNull(content);
     assertEquals(PopupSize.lg, content.size);
@@ -48,7 +48,7 @@ public class MediaParsingTest {
 
   @Test
   public void fullscreenGifFixture() throws Exception {
-    JSONObject json = ContractFixtures.readObject("layouts/fullscreen-gif.json");
+    JSONObject json = ContractFixtures.readObject("media-layouts/fullscreen-gif.json");
     PopupContent content = PopupContent.tryParse(json);
     assertNotNull(content);
     assertTrue(content.hasMediaBackground());

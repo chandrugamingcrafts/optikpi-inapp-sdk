@@ -32,6 +32,11 @@ public final class PopupImageViews {
       view.setImageBitmap(cached);
       return;
     }
+    byte[] cachedBytes = loader != null ? loader.getCachedBytes(image.url) : null;
+    if (cachedBytes != null) {
+      applyBytes(cachedBytes, view);
+      return;
+    }
     if (loader != null) {
       loader.loadIntoView(image.url, placeholderArgb, view);
     }
@@ -50,19 +55,40 @@ public final class PopupImageViews {
         && bytes[2] == 'F';
   }
 
+  static Drawable decodeGifDrawable(byte[] bytes) throws IOException {
+    if (Build.VERSION.SDK_INT < 28) {
+      throw new IOException("GIF drawables need API 28+");
+    }
+    ImageDecoder.Source source = ImageDecoder.createSource(bytes);
+    return ImageDecoder.decodeDrawable(
+        source,
+        (decoder, info, src) -> {
+          int max = PopupImageLoader.maxDimensionPx();
+          int w = info.getSize().getWidth();
+          int h = info.getSize().getHeight();
+          int sample = 1;
+          while (w / sample > max || h / sample > max) {
+            sample *= 2;
+          }
+          if (sample > 1) {
+            decoder.setTargetSampleSize(sample);
+          }
+        });
+  }
+
   static void applyBytes(byte[] bytes, ImageView view) {
     if (bytes == null) {
       return;
     }
     if (Build.VERSION.SDK_INT >= 28 && isGif(bytes)) {
       try {
-        Drawable drawable = ImageDecoder.decodeDrawable(ImageDecoder.createSource(bytes));
+        Drawable drawable = decodeGifDrawable(bytes);
         view.setImageDrawable(drawable);
         if (drawable instanceof AnimatedImageDrawable animated) {
           animated.start();
         }
         return;
-      } catch (IOException ignored) {
+      } catch (IOException | OutOfMemoryError ignored) {
         // Fall back to a still frame.
       }
     }

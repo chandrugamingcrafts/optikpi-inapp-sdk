@@ -346,13 +346,13 @@ public final class PopupOverlayView extends FrameLayout {
         getContext(), content.video, content.image, images, placeholderArgb);
   }
 
-  private View wrapImageTap(View child) {
-    if (content.image == null || content.image.tapAction == null) {
-      return child;
+  private View imageTapSpacer() {
+    View spacer = new View(getContext());
+    if (content.image != null && content.image.tapAction != null) {
+      spacer.setClickable(true);
+      spacer.setOnClickListener(v -> callbacks.onImageTap());
     }
-    child.setClickable(true);
-    child.setOnClickListener(v -> callbacks.onImageTap());
-    return child;
+    return spacer;
   }
 
   private LinearLayout mediaContentColumn(
@@ -362,7 +362,7 @@ public final class PopupOverlayView extends FrameLayout {
     column.setOrientation(LinearLayout.VERTICAL);
     if (weights[0] > 0) {
       column.addView(
-          new View(getContext()),
+          imageTapSpacer(),
           new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, weights[0]));
     }
     column.addView(textBlock(textColor));
@@ -372,7 +372,7 @@ public final class PopupOverlayView extends FrameLayout {
     }
     if (weights[1] > 0) {
       column.addView(
-          new View(getContext()),
+          imageTapSpacer(),
           new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, weights[1]));
     }
     return column;
@@ -450,8 +450,7 @@ public final class PopupOverlayView extends FrameLayout {
     scroll.addView(
         contentColumn,
         new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
-    mediaStack.addView(
-        wrapImageTap(scroll), new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+    mediaStack.addView(scroll, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
     card.addView(mediaStack, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
     addScrim();
@@ -514,8 +513,7 @@ public final class PopupOverlayView extends FrameLayout {
     scroll.setFillViewport(true);
     scroll.addView(
         body, new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
-    stack.addView(
-        wrapImageTap(scroll), new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+    stack.addView(scroll, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
     card.addView(stack, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
     addCloseButton(card, true, 0);

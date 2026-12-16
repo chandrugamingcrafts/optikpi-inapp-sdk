@@ -32,6 +32,8 @@ public final class PopupImageLoader {
   private final ExecutorService executor = Executors.newCachedThreadPool();
   private final Handler main = new Handler(Looper.getMainLooper());
   private final Map<String, Future<Bitmap>> inFlight = new ConcurrentHashMap<>();
+  private final Map<String, Future<byte[]>> bytesInFlight = new ConcurrentHashMap<>();
+  private final Map<String, byte[]> bytesCache = new ConcurrentHashMap<>();
   private final BoundedBitmapCache cache = new BoundedBitmapCache();
 
   public PopupImageLoader() {
@@ -87,6 +89,10 @@ public final class PopupImageLoader {
     return cache.get(url);
   }
 
+  byte[] getCachedBytes(String url) {
+    return bytesCache.get(url);
+  }
+
   /** Null for a {@code gradient:} url, which is drawn and never loaded. */
   public Future<Bitmap> load(String url) {
     if (url.startsWith("gradient:")) {
@@ -102,30 +108,51 @@ public final class PopupImageLoader {
             executor.submit(
                 () -> {
                   try {
-                    Request request = new Request.Builder().url(url).get().build();
-                    try (var response = client.newCall(request).execute()) {
-                      if (!response.isSuccessful() || response.body() == null) {
-                        return null;
-                      }
-                      byte[] bytes = readBounded(response.body());
-                      if (bytes == null) {
-                        InAppLog.log("image too large, skipped: " + url);
-                        return null;
-                      }
-                      if (PopupImageViews.isGif(bytes)) {
-                        return null;
-                      }
-                      Bitmap bitmap = decodeScaled(bytes, maxDimensionPx());
-                      if (bitmap != null) {
-                        cache.put(url, bitmap);
-                      }
-                      return bitmap;
+                    byte[] bytes = loadBytes(url).get(TIMEOUT_SEC, TimeUnit.SECONDS);
+                    if (bytes == null) {
+                      return null;
                     }
+                    if (PopupImageViews.isGif(bytes)) {
+                      return null;
+                    }
+                    Bitmap bitmap = decodeScaled(bytes, maxDimensionPx());
+                    if (bitmap != null) {
+                      cache.put(url, bitmap);
+                    }
+                    return bitmap;
                   } catch (Exception | OutOfMemoryError e) {
                     InAppLog.log("image load failed: " + url);
                     return null;
                   } finally {
                     inFlight.remove(url);
+                  }
+                }));
+  }
+
+  Future<byte[]> loadBytes(String url) {
+    if (url.startsWith("gradient:")) {
+      return null;
+    }
+    byte[] cached = bytesCache.get(url);
+    if (cached != null) {
+      return executor.submit(() -> cached);
+    }
+    return bytesInFlight.computeIfAbsent(
+        url,
+        key ->
+            executor.submit(
+                () -> {
+                  try {
+                    byte[] bytes = downloadBytes(url);
+                    if (bytes != null) {
+                      bytesCache.put(url, bytes);
+                    }
+                    return bytes;
+                  } catch (Exception e) {
+                    InAppLog.log("image load failed: " + url);
+                    return null;
+                  } finally {
+                    bytesInFlight.remove(url);
                   }
                 }));
   }
@@ -159,37 +186,50 @@ public final class PopupImageLoader {
       view.setImageBitmap(cached);
       return;
     }
-    Future<Bitmap> existing = inFlight.get(url);
-    if (existing != null) {
-      executor.execute(
-          () -> {
-            try {
-              Bitmap bitmap = existing.get(TIMEOUT_SEC, TimeUnit.SECONDS);
-              if (bitmap != null) {
-                main.post(() -> view.setImageBitmap(bitmap));
-              }
-            } catch (Exception ignored) {
-              // Fall through to a direct byte download for GIFs.
-            }
-          });
+    byte[] cachedBytes = bytesCache.get(url);
+    if (cachedBytes != null) {
+      PopupImageViews.applyBytes(cachedBytes, view);
+      return;
     }
+    Future<byte[]> bytesFuture = bytesInFlight.get(url);
+    Future<Bitmap> bitmapFuture = inFlight.get(url);
     executor.execute(
         () -> {
-          byte[] bytes = downloadBytes(url);
+          byte[] bytes = null;
+          try {
+            if (bytesFuture != null) {
+              bytes = bytesFuture.get(TIMEOUT_SEC, TimeUnit.SECONDS);
+            } else if (bitmapFuture != null) {
+              bitmapFuture.get(TIMEOUT_SEC, TimeUnit.SECONDS);
+              bytes = bytesCache.get(url);
+              Bitmap bitmap = cache.get(url);
+              if (bitmap != null) {
+                main.post(() -> view.setImageBitmap(bitmap));
+                return;
+              }
+            }
+            if (bytes == null) {
+              bytes = loadBytes(url).get(TIMEOUT_SEC, TimeUnit.SECONDS);
+            }
+          } catch (Exception e) {
+            InAppLog.log("image still loading after " + TIMEOUT_SEC + " s: " + url);
+            return;
+          }
+          byte[] result = bytes;
           main.post(
               () -> {
-                if (bytes == null) {
+                if (result == null) {
                   return;
                 }
-                if (!PopupImageViews.isGif(bytes)) {
-                  Bitmap bitmap = decodeScaled(bytes, maxDimensionPx());
+                if (!PopupImageViews.isGif(result)) {
+                  Bitmap bitmap = decodeScaled(result, maxDimensionPx());
                   if (bitmap != null) {
                     cache.put(url, bitmap);
                     view.setImageBitmap(bitmap);
                     return;
                   }
                 }
-                PopupImageViews.applyBytes(bytes, view);
+                PopupImageViews.applyBytes(result, view);
               });
         });
   }
@@ -210,12 +250,27 @@ public final class PopupImageLoader {
   }
 
   public Bitmap awaitLoad(String url, long timeoutMs) {
-    Future<Bitmap> future = load(url);
-    if (future == null) {
+    if (url.startsWith("gradient:")) {
+      return null;
+    }
+    Future<byte[]> bytesFuture = loadBytes(url);
+    if (bytesFuture == null) {
       return null;
     }
     try {
-      return future.get(timeoutMs, TimeUnit.MILLISECONDS);
+      byte[] bytes = bytesFuture.get(timeoutMs, TimeUnit.MILLISECONDS);
+      if (bytes == null || PopupImageViews.isGif(bytes)) {
+        return null;
+      }
+      Bitmap cached = cache.get(url);
+      if (cached != null) {
+        return cached;
+      }
+      Bitmap bitmap = decodeScaled(bytes, maxDimensionPx());
+      if (bitmap != null) {
+        cache.put(url, bitmap);
+      }
+      return bitmap;
     } catch (Exception e) {
       InAppLog.log("image still loading after " + (timeoutMs / 1000) + " s: " + url);
       return null;

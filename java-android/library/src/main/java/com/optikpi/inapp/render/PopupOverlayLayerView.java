@@ -2,6 +2,7 @@ package com.optikpi.inapp.render;
 
 import android.content.Context;
 import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.Shader;
@@ -34,8 +35,8 @@ public final class PopupOverlayLayerView extends View {
     if (width <= 0 || height <= 0) {
       return;
     }
-  paint.setAlpha(Math.round(opacity * 255f));
     if (overlay.mode == PopupOverlayMode.gradient) {
+      paint.setAlpha(Math.round(opacity * 255f));
       double radians = overlay.angle * Math.PI / 180.0;
       double dx = Math.sin(radians);
       double dy = -Math.cos(radians);
@@ -54,7 +55,13 @@ public final class PopupOverlayLayerView extends View {
               Shader.TileMode.CLAMP));
     } else {
       paint.setShader(null);
-      paint.setColor(overlay.color);
+      paint.setAlpha(255);
+      int rgb = overlay.color;
+      int colorAlpha = Color.alpha(rgb);
+      int combined = Math.round(colorAlpha * opacity);
+      paint.setColor(
+          Color.argb(
+              combined, Color.red(rgb), Color.green(rgb), Color.blue(rgb)));
     }
     canvas.drawRect(0, 0, width, height, paint);
   }
