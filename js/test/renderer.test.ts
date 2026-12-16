@@ -37,7 +37,9 @@ describe('Modal renderer (Shadow DOM)', () => {
     const video = handle.shadowRoot.querySelector<HTMLVideoElement>('[data-testid="optikpi-video"]');
     expect(video).not.toBeNull();
     expect(video!.src).toBe(sampleModalVideo.video.url);
-    expect(video!.poster).toBe(sampleModalVideo.image.url);
+    expect(video!.getAttribute('poster')).toBeNull();
+    expect(video!.poster).toBe('');
+    expect(video!.preload).toBe('auto');
     expect(video!.muted).toBe(true);
     expect(video!.loop).toBe(true);
     expect(video!.playsInline).toBe(true);
@@ -191,5 +193,42 @@ describe('Modal renderer (Shadow DOM)', () => {
       'noopener,noreferrer'
     );
     sdk.logout();
+  });
+
+  it('omits poster attribute when video.posterUrl is absent and swaps to fallback image on error', () => {
+    const content = parsePopupContent({
+      version: 1,
+      layout: 'modal',
+      size: 'md',
+      title: 'Video without poster',
+      image: { url: 'https://cdn.example/fallback.png', alt: 'Fallback still' },
+      video: { url: 'https://cdn.example/promo.mp4', loop: true },
+      buttons: []
+    })!;
+    const resolved = resolveWebPopup(content);
+
+    const handle = renderModalPopup(resolved, {
+      onButtonClick: vi.fn(),
+      onImageTap: vi.fn(),
+      onDismiss: vi.fn()
+    });
+
+    const video = handle.shadowRoot.querySelector<HTMLVideoElement>('[data-testid="optikpi-video"]');
+    expect(video).not.toBeNull();
+    expect(video!.hasAttribute('poster')).toBe(false);
+    expect(handle.shadowRoot.querySelector('[data-testid="optikpi-image"]')).toBeNull();
+
+    video!.dispatchEvent(new Event('error'));
+
+    expect(handle.shadowRoot.querySelector('[data-testid="optikpi-video"]')).toBeNull();
+    const fallbackImg = handle.shadowRoot.querySelector<HTMLImageElement>(
+      '[data-testid="optikpi-image"]'
+    );
+    expect(fallbackImg).not.toBeNull();
+    expect(fallbackImg!.tagName).toBe('IMG');
+    expect(fallbackImg!.src).toBe('https://cdn.example/fallback.png');
+    expect(fallbackImg!.alt).toBe('Fallback still');
+
+    handle.destroy();
   });
 });

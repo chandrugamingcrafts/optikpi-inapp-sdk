@@ -280,14 +280,11 @@ export function renderModalPopup(
     if (popup.video?.url) {
       const videoEl = doc.createElement('video');
       videoEl.src = popup.video.url;
-      const posterUrl =
-        popup.video.posterUrl ||
-        (popup.image?.url && !popup.image.url.startsWith('gradient:')
-          ? popup.image.url
-          : undefined);
+      const posterUrl = popup.video.posterUrl?.trim() || undefined;
       if (posterUrl) {
         videoEl.poster = posterUrl;
       }
+      videoEl.preload = 'auto';
       videoEl.autoplay = true;
       videoEl.muted = true;
       videoEl.loop = popup.video.loop;
