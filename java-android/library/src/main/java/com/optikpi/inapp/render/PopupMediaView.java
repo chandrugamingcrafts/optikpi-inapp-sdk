@@ -34,6 +34,9 @@ public final class PopupMediaView extends FrameLayout {
     this.placeholderArgb = placeholderArgb;
     imageView = new ImageView(context);
     imageView.setScaleType(ImageView.ScaleType.CENTER_CROP);
+    if (image != null && image.alt != null && !image.alt.isEmpty()) {
+      imageView.setContentDescription(image.alt);
+    }
     maybeStartVideo();
     addView(imageView, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
     bindImage(initialStill());

@@ -22,19 +22,30 @@ public final class PopupVideoPlayerView extends FrameLayout {
 
   private final PopupVideo video;
   private final Listener listener;
+  private PlayerView surface;
   private ExoPlayer player;
+  private boolean playbackStarted;
 
   public PopupVideoPlayerView(Context context, PopupVideo video, @Nullable Listener listener) {
     super(context);
     this.video = video;
     this.listener = listener;
-    PlayerView surface = new PlayerView(context);
+    surface = new PlayerView(context);
     surface.setUseController(false);
     surface.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_ZOOM);
     surface.setLayoutParams(
         new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
     addView(surface);
-    player = new ExoPlayer.Builder(context).build();
+  }
+
+  @Override
+  protected void onAttachedToWindow() {
+    super.onAttachedToWindow();
+    if (playbackStarted) {
+      return;
+    }
+    playbackStarted = true;
+    player = new ExoPlayer.Builder(getContext()).build();
     surface.setPlayer(player);
     player.setVolume(0f);
     player.setRepeatMode(
@@ -66,6 +77,10 @@ public final class PopupVideoPlayerView extends FrameLayout {
       player.release();
       player = null;
     }
+    if (surface != null) {
+      surface.setPlayer(null);
+    }
+    playbackStarted = false;
     super.onDetachedFromWindow();
   }
 }

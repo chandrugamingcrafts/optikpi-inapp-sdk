@@ -343,6 +343,10 @@ public final class PopupImageLoader {
     if (url.startsWith("gradient:")) {
       return null;
     }
+    Bitmap cachedBitmap = cache.get(url);
+    if (cachedBitmap != null) {
+      return cachedBitmap;
+    }
     Future<byte[]> bytesFuture = loadBytes(url);
     if (bytesFuture == null) {
       return null;

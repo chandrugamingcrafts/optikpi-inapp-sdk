@@ -134,7 +134,7 @@ public final class PopupOverlayView extends FrameLayout {
       rawW = w;
       rawH = h;
       updateUsableSize();
-      post(this::build);
+      post(this::buildIfAttached);
     }
   }
 
@@ -232,6 +232,12 @@ public final class PopupOverlayView extends FrameLayout {
   }
 
   // ---- building -------------------------------------------------------------------------------
+
+  private void buildIfAttached() {
+    if (isAttachedToWindow()) {
+      build();
+    }
+  }
 
   private void build() {
     removeAllViews();
@@ -348,9 +354,14 @@ public final class PopupOverlayView extends FrameLayout {
 
   private View imageTapSpacer() {
     View spacer = new View(getContext());
-    if (content.image != null && content.image.tapAction != null) {
-      spacer.setClickable(true);
-      spacer.setOnClickListener(v -> callbacks.onImageTap());
+    if (content.image != null) {
+      if (content.image.alt != null && !content.image.alt.isEmpty()) {
+        spacer.setContentDescription(content.image.alt);
+      }
+      if (content.image.tapAction != null) {
+        spacer.setClickable(true);
+        spacer.setOnClickListener(v -> callbacks.onImageTap());
+      }
     }
     return spacer;
   }
@@ -435,7 +446,7 @@ public final class PopupOverlayView extends FrameLayout {
             : PopupContentLevel.level4;
     int minHeight = Math.min(modalMediaMinHeight(width), maxCardHeight());
 
-    FrameLayout mediaStack = new FrameLayout(getContext());
+    MediaBackdropLayout mediaStack = new MediaBackdropLayout(getContext());
     mediaStack.addView(
         mediaView(MEDIA_TEXT_COLOR),
         new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
@@ -450,9 +461,9 @@ public final class PopupOverlayView extends FrameLayout {
     scroll.addView(
         contentColumn,
         new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
-    mediaStack.addView(scroll, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+    mediaStack.addView(scroll, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
 
-    card.addView(mediaStack, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+    card.addView(mediaStack, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
     addScrim();
     addCloseButton(card, true, 0);
     LayoutParams params = new LayoutParams(width, LayoutParams.WRAP_CONTENT);
@@ -955,6 +966,65 @@ public final class PopupOverlayView extends FrameLayout {
         widthMeasureSpec = MeasureSpec.makeMeasureSpec(maxWidth, MeasureSpec.AT_MOST);
       }
       super.onMeasure(widthMeasureSpec, heightMeasureSpec);
+    }
+  }
+
+  /**
+   * Media modal stack: the scroll/content column sets height; background layers match that height
+   * instead of expanding to the card max.
+   */
+  private static final class MediaBackdropLayout extends FrameLayout {
+    private static final int SCROLL_CHILD_INDEX = 2;
+
+    MediaBackdropLayout(Context context) {
+      super(context);
+    }
+
+    @Override
+    protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+      int widthMode = MeasureSpec.getMode(widthMeasureSpec);
+      int width =
+          widthMode == MeasureSpec.UNSPECIFIED
+              ? 0
+              : MeasureSpec.getSize(widthMeasureSpec);
+      int widthSpec =
+          widthMode == MeasureSpec.UNSPECIFIED
+              ? widthMeasureSpec
+              : MeasureSpec.makeMeasureSpec(width, widthMode);
+
+      View scroll = getChildCount() > SCROLL_CHILD_INDEX ? getChildAt(SCROLL_CHILD_INDEX) : null;
+      if (scroll == null) {
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec);
+        return;
+      }
+
+      measureChild(
+          scroll, widthSpec, MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
+      int contentHeight = scroll.getMeasuredHeight();
+      if (MeasureSpec.getMode(heightMeasureSpec) == MeasureSpec.AT_MOST) {
+        int cap = MeasureSpec.getSize(heightMeasureSpec);
+        if (cap > 0) {
+          contentHeight = Math.min(contentHeight, cap);
+        }
+      }
+      int heightSpec = MeasureSpec.makeMeasureSpec(contentHeight, MeasureSpec.EXACTLY);
+      for (int i = 0; i < getChildCount(); i++) {
+        if (i != SCROLL_CHILD_INDEX) {
+          measureChild(getChildAt(i), widthSpec, heightSpec);
+        }
+      }
+      scroll.measure(widthSpec, heightSpec);
+      setMeasuredDimension(
+          resolveSize(width, widthMeasureSpec), resolveSize(contentHeight, heightMeasureSpec));
+    }
+
+    @Override
+    protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
+      int w = right - left;
+      int h = bottom - top;
+      for (int i = 0; i < getChildCount(); i++) {
+        getChildAt(i).layout(0, 0, w, h);
+      }
     }
   }
 
