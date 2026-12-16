@@ -321,6 +321,9 @@ class _PopupVideoPlayerState extends State<PopupVideoPlayer> with WidgetsBinding
         placeholder: widget.placeholder,
       );
     }
+    if (fallback != null) {
+      return PopupImageView(image: fallback, images: widget.images, placeholder: widget.placeholder);
+    }
     return ColoredBox(
       color: widget.placeholder.withValues(alpha: 0.08),
       child: const SizedBox.expand(),
@@ -387,7 +390,10 @@ class _PopupMediaViewState extends State<PopupMediaView> {
 
   String? get _posterUrl {
     final poster = widget.video?.posterUrl;
-    return poster != null && poster.isNotEmpty ? poster : null;
+    if (poster != null && poster.isNotEmpty) return poster;
+    final img = widget.image;
+    if (img != null && !img.isGradient && img.url.isNotEmpty) return img.url;
+    return null;
   }
 
   void _handleVideoError() {

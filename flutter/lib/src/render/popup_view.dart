@@ -647,6 +647,26 @@ class _Layout {
   Widget _imageOnly() {
     final iab = content.size == PopupSize.iab_300x250;
     final size = _fitRatio(_cardWidth(content.size), iab ? 300 / 250 : 4 / 5);
+    final hasMedia = content.hasMedia;
+    final Widget mediaChild =
+        content.video != null
+            ? GestureDetector(
+              key: PopupKeys.image,
+              behavior: HitTestBehavior.opaque,
+              onTap: view.onImageTap,
+              child: Semantics(
+                button: true,
+                child: PopupMediaView(
+                  video: content.video,
+                  image: content.image,
+                  images: view.images,
+                  placeholder: _white,
+                  videoBuilder: view.videoBuilder,
+                  videoKey: PopupKeys.video,
+                ),
+              ),
+            )
+            : _image(forceTappable: true);
     return Stack(
       children: [
         _overlay(),
@@ -669,7 +689,7 @@ class _Layout {
             ),
             child: Stack(
               children: [
-                if (content.image != null) Positioned.fill(child: _image(forceTappable: true)),
+                if (hasMedia) Positioned.fill(child: mediaChild),
                 _closeButton(dark: true),
               ],
             ),
@@ -690,14 +710,18 @@ class _Layout {
     final Widget cardBody;
     if (showModalMedia) {
       final foreground = _white;
+      // On mobile, scale minHeight proportionally to card width so the media aspect ratio matches
+      // the Next.js preview across all phone screen widths (sm 1:1, md 4:5, lg 3:4).
       final minHeight = switch (content.size) {
-        PopupSize.sm => 200.0,
-        PopupSize.md => 280.0,
-        PopupSize.lg => 360.0,
+        PopupSize.sm => desktop ? 200.0 : width / 1.0,
+        PopupSize.md => desktop ? 280.0 : width / 0.8,
+        PopupSize.lg => desktop ? 360.0 : width / 0.75,
         _ => fixed?.height ?? 250.0,
       };
       final clampedMinHeight = math.min(minHeight, maxHeight);
-      final weights = iab ? (top: 1, bottom: 0) : _levelWeights(content.contentLevel);
+      final supportsContentLevel = content.size == PopupSize.lg || desktop;
+      final effectiveLevel = supportsContentLevel ? content.contentLevel : PopupContentLevel.level4;
+      final weights = iab ? (top: 1, bottom: 0) : _levelWeights(effectiveLevel);
 
       final overlayConfig = content.overlay ?? _defaultMediaOverlay;
 

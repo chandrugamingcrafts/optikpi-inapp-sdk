@@ -119,7 +119,7 @@ void main() {
     expect(receivedVideo?.url, content.video!.url);
     expect(receivedVideo?.loop, isTrue);
     expect(receivedVideo?.muted, isTrue);
-    expect(receivedPoster, content.video!.posterUrl);
+    expect(receivedPoster, content.effectiveVideoPosterUrl);
     expect(find.byKey(PopupKeys.video), findsOneWidget);
     expect(find.byKey(const ValueKey('fake_video')), findsOneWidget);
     expect(find.byKey(PopupKeys.mediaOverlay), findsOneWidget);
@@ -530,7 +530,7 @@ void main() {
     expect(controller.playCalls, 2);
   });
 
-  testWidgets('PopupMediaView does not use fallback image as poster when video has no posterUrl', (
+  testWidgets('PopupMediaView skips gradient fallback as posterUrl when video has no posterUrl', (
     tester,
   ) async {
     String? receivedPoster = 'sentinel';
@@ -551,12 +551,13 @@ void main() {
   });
 
   testWidgets(
-    'video without posterUrl shows neutral placeholder while loading and fallback image on error',
+    'video without posterUrl shows fallback image while loading and on error',
     (tester) async {
       final cache = _fakeCache({'https://cdn.example/fallback.png': _samplePngBytes});
       await cache.load('https://cdn.example/fallback.png');
       final controller = _FakeVideoPlayerController();
       VoidCallback? reportError;
+      String? receivedPoster;
 
       await tester.pumpWidget(
         MaterialApp(
@@ -567,6 +568,7 @@ void main() {
             placeholder: Colors.white,
             videoBuilder: (context, video, {posterUrl, required onError}) {
               reportError = onError;
+              receivedPoster = posterUrl;
               return PopupVideoPlayer(
                 video: video,
                 posterUrl: posterUrl,
@@ -583,11 +585,12 @@ void main() {
       );
       await tester.pump();
 
-      // While video is loading without a posterUrl, fallback image must not be rendered.
-      expect(find.byType(PopupImageView), findsNothing);
-      expect(find.byType(Image), findsNothing);
+      // While video is loading without an explicit posterUrl, fallback image is shown as poster.
+      expect(receivedPoster, 'https://cdn.example/fallback.png');
+      expect(find.byType(PopupImageView), findsOneWidget);
+      expect(find.byType(Image), findsOneWidget);
 
-      // Once video reports an error, PopupMediaView falls back to the still image.
+      // Once video reports an error, PopupMediaView keeps showing the fallback still image.
       reportError!();
       await tester.pump();
       expect(find.byType(PopupImageView), findsOneWidget);
