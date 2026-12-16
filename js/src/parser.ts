@@ -223,7 +223,7 @@ function parseWebTapAction(value: unknown): PopupWebTapAction | undefined {
     : { type: 'url', value: trimmed };
 }
 
-function parseButton(value: unknown): PopupButton | null {
+function parseButton(value: unknown, sourceIndex: number): PopupButton | null {
   if (!isRecord(value)) return null;
   const action = parseAction(value.action);
   if (!action) return null;
@@ -232,7 +232,7 @@ function parseButton(value: unknown): PopupButton | null {
   const style: PopupButtonStyle =
     rawStyle && BUTTON_STYLES.has(rawStyle) ? (rawStyle as PopupButtonStyle) : 'primary';
   const webAction = parseWebAction(value.webAction);
-  const button: PopupButton = { label, style, action };
+  const button: PopupButton = { label, style, action, sourceIndex };
   if (webAction) {
     button.webAction = webAction;
   }
@@ -409,9 +409,9 @@ export function parsePopupContent(input: unknown): PopupContent | null {
 
   const rawButtons = Array.isArray(json.buttons) ? json.buttons : [];
   const buttons: PopupButton[] = [];
-  for (const item of rawButtons) {
+  for (let i = 0; i < rawButtons.length; i++) {
     if (buttons.length >= spec.maxButtons) break;
-    const parsed = parseButton(item);
+    const parsed = parseButton(rawButtons[i], i);
     if (parsed) {
       buttons.push(parsed);
     }
@@ -708,7 +708,8 @@ export function resolveWebPopup(content: PopupContent): ResolvedWebPopup {
   const buttons = content.buttons.slice(0, 2).map((button) => ({
     label: button.label,
     style: button.style,
-    action: resolveWebButtonAction(button)
+    action: resolveWebButtonAction(button),
+    sourceIndex: button.sourceIndex
   }));
 
   return {

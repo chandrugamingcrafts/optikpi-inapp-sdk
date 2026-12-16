@@ -132,6 +132,12 @@ export type EventQueueOptions = {
   maxTracked?: number;
 };
 
+type FlushRequest = {
+  client: PopupClient;
+  context: RequestContext;
+  options?: SendEventsOptions;
+};
+
 export class EventQueue {
   static readonly QUEUE_KEY = 'optikpi_inapp.events';
   static readonly TRACKED_KEY = 'optikpi_inapp.tracked';
@@ -148,11 +154,7 @@ export class EventQueue {
 
   private debounceTimer: ReturnType<typeof setTimeout> | null = null;
   private flushing: Promise<void> | null = null;
-  private nextFlush: {
-    client: PopupClient;
-    context: RequestContext;
-    options?: SendEventsOptions;
-  } | null = null;
+  private nextFlush: FlushRequest | null = null;
   private seq = 0;
 
   constructor(options?: EventQueueOptions) {
@@ -242,6 +244,11 @@ export class EventQueue {
     }
   }
 
+  /** Read through a method so TS does not narrow away concurrent nextFlush writes. */
+  private readNextFlush(): FlushRequest | null {
+    return this.nextFlush;
+  }
+
   /**
    * Flushes all queued events belonging to `context`'s player in batches of up to `batchSize`.
    * Leaves other players' events untouched. Retries later on network/non-auth failures.
@@ -260,18 +267,30 @@ export class EventQueue {
 
     const run = (async () => {
       try {
-        let current = { client, context, options };
+        let current: FlushRequest = { client, context, options };
         while (true) {
           this.nextFlush = null;
           try {
             await this.flushOnce(current.client, current.context, current.options);
           } catch (error) {
             if (error instanceof PopupHttpError && error.isAuthFailure) {
-              if (!this.nextFlush) throw error;
+              // Concurrent flush() may have set nextFlush during the await above.
+              const pending = this.readNextFlush();
+              // Swallow only when a pending flush replaces auth (e.g. setPlayerToken).
+              // Same-token overlap must propagate 401/403 so the SDK can pause.
+              if (
+                !pending ||
+                (pending.context.playerToken === current.context.playerToken &&
+                  pending.context.apiKey === current.context.apiKey)
+              ) {
+                throw error;
+              }
             }
           }
-          if (!this.nextFlush) break;
-          current = this.nextFlush;
+          const queued = this.readNextFlush();
+          if (!queued) break;
+          current = queued;
+          this.nextFlush = null;
         }
       } finally {
         this.flushing = null;

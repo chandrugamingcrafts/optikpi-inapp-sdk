@@ -440,6 +440,176 @@ describe('PopupClient & fetch lifecycle', () => {
     sdk.logout();
   });
 
+  it('does not mark shown or send impression while the document is hidden', async () => {
+    const storage = createMemoryStorage();
+    Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+
+    const fetchMock = vi.fn<typeof globalThis.fetch>().mockImplementation(async (url) => {
+      if (String(url).endsWith('/v1/inapp/popups')) {
+        return new Response(
+          JSON.stringify({
+            popups: [
+              {
+                id: 'pop_hidden',
+                trackingId: 'trk_hidden',
+                createdAt: '2026-10-29T10:00:00Z',
+                content: { version: 1, layout: 'modal', size: 'md', title: 'Hidden' }
+              }
+            ],
+            nextCheckAfterSec: 60
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(null, { status: 204 });
+    });
+
+    const sdk = new OptikpiInAppController({ storage });
+    await sdk.init({
+      apiKey: 'key',
+      playerToken: makeToken('p1', 'w1'),
+      baseUrl: 'https://dev.optikpi.com/apigw',
+      fetch: fetchMock
+    });
+
+    expect(document.querySelector('[data-optikpi-inapp-host]')).toBeNull();
+    expect(storage.getItem('optikpi_inapp.shown') ?? '').not.toContain('pop_hidden');
+
+    Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+    await Promise.resolve();
+
+    expect(document.querySelector('[data-optikpi-inapp-host]')).not.toBeNull();
+    expect(storage.getItem('optikpi_inapp.shown')).toContain('pop_hidden');
+    sdk.logout();
+  });
+
+  it('keeps the open modal when a refresh fetch returns another popup', async () => {
+    const storage = createMemoryStorage();
+    let popupFetch = 0;
+    const fetchMock = vi.fn<typeof globalThis.fetch>().mockImplementation(async (url) => {
+      if (String(url).endsWith('/v1/inapp/popups')) {
+        popupFetch += 1;
+        const id = popupFetch === 1 ? 'pop_first' : 'pop_second';
+        return new Response(
+          JSON.stringify({
+            popups: [
+              {
+                id,
+                trackingId: `trk_${id}`,
+                createdAt: '2026-10-29T10:00:00Z',
+                content: {
+                  version: 1,
+                  layout: 'modal',
+                  size: 'md',
+                  title: id,
+                  buttons: [
+                    { label: 'Ok', style: 'primary', action: { type: 'dismiss' } }
+                  ]
+                }
+              }
+            ],
+            nextCheckAfterSec: 60
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(null, { status: 204 });
+    });
+
+    const sdk = new OptikpiInAppController({ storage });
+    await sdk.init({
+      apiKey: 'key',
+      playerToken: makeToken('p1', 'w1'),
+      baseUrl: 'https://dev.optikpi.com/apigw',
+      fetch: fetchMock
+    });
+
+    const firstTitle = document
+      .querySelector('[data-optikpi-inapp-host]')!
+      .shadowRoot!.querySelector('[data-testid="optikpi-title"]')!.textContent;
+    expect(firstTitle).toBe('pop_first');
+
+    // Same-player token refresh fetches again while the modal is still open.
+    await sdk.setPlayerToken(makeToken('p1', 'w1', 9999999998));
+    expect(popupFetch).toBe(2);
+
+    const stillFirst = document
+      .querySelector('[data-optikpi-inapp-host]')!
+      .shadowRoot!.querySelector('[data-testid="optikpi-title"]')!.textContent;
+    expect(stillFirst).toBe('pop_first');
+    expect(storage.getItem('optikpi_inapp.shown') ?? '').not.toContain('pop_second');
+
+    document
+      .querySelector('[data-optikpi-inapp-host]')!
+      .shadowRoot!.querySelector<HTMLButtonElement>('[data-testid="optikpi-button-0"]')!
+      .click();
+
+    const secondTitle = document
+      .querySelector('[data-optikpi-inapp-host]')!
+      .shadowRoot!.querySelector('[data-testid="optikpi-title"]')!.textContent;
+    expect(secondTitle).toBe('pop_second');
+    expect(storage.getItem('optikpi_inapp.shown')).toContain('pop_second');
+    sdk.logout();
+  });
+
+  it('reports click buttonIndex from the delivered array after dropping an invalid button', async () => {
+    const storage = createMemoryStorage();
+    const sentPayloads: Array<{ events: Array<{ type: string; buttonIndex?: number }> }> = [];
+    const fetchMock = vi.fn<typeof globalThis.fetch>().mockImplementation(async (url, init) => {
+      if (String(url).endsWith('/v1/inapp/popups')) {
+        return new Response(
+          JSON.stringify({
+            popups: [
+              {
+                id: 'pop_idx',
+                trackingId: 'trk_idx',
+                createdAt: '2026-10-29T10:00:00Z',
+                content: {
+                  version: 1,
+                  layout: 'modal',
+                  size: 'md',
+                  title: 'Index',
+                  buttons: [
+                    { label: 'X', style: 'primary', action: { type: 'teleport' } },
+                    { label: 'Y', style: 'primary', action: { type: 'dismiss' } }
+                  ]
+                }
+              }
+            ],
+            nextCheckAfterSec: 60
+          }),
+          { status: 200 }
+        );
+      }
+      sentPayloads.push({
+        events: (JSON.parse(init?.body as string) as { events: Array<{ type: string; buttonIndex?: number }> })
+          .events
+      });
+      return new Response(null, { status: 204 });
+    });
+
+    const sdk = new OptikpiInAppController({ storage });
+    await sdk.init({
+      apiKey: 'key',
+      playerToken: makeToken('p1', 'w1'),
+      baseUrl: 'https://dev.optikpi.com/apigw',
+      fetch: fetchMock
+    });
+
+    document
+      .querySelector('[data-optikpi-inapp-host]')!
+      .shadowRoot!.querySelector<HTMLButtonElement>('[data-testid="optikpi-button-1"]')!
+      .click();
+
+    window.dispatchEvent(new Event('pagehide'));
+    await new Promise((r) => setTimeout(r, 0));
+
+    const click = sentPayloads.flatMap((p) => p.events).find((e) => e.type === 'click');
+    expect(click?.buttonIndex).toBe(1);
+    sdk.logout();
+  });
+
   it('tracks impression and click without dismiss on button click, and flushes with keepalive on pagehide', async () => {
     const storage = createMemoryStorage();
     const sentPayloads: Array<{ events: unknown[]; keepalive?: boolean }> = [];

@@ -121,6 +121,7 @@ describe('web resolution & sample fixtures', () => {
         label: 'Open',
         style: 'primary',
         action: { type: 'deeplink', value: 'app://home' },
+        sourceIndex: 0,
         webAction: { type: 'url', value: 'https://example.com', openInNewTab: true }
       })
     ).toEqual({ type: 'url', value: 'https://example.com', openInNewTab: true });
@@ -129,7 +130,8 @@ describe('web resolution & sample fixtures', () => {
       resolveWebButtonAction({
         label: 'Fallback URL',
         style: 'primary',
-        action: { type: 'url', value: 'https://fallback.example' }
+        action: { type: 'url', value: 'https://fallback.example' },
+        sourceIndex: 0
       })
     ).toEqual({ type: 'url', value: 'https://fallback.example', openInNewTab: true });
 
@@ -137,7 +139,8 @@ describe('web resolution & sample fixtures', () => {
       resolveWebButtonAction({
         label: 'Deeplink only',
         style: 'primary',
-        action: { type: 'deeplink', value: 'app://cashier' }
+        action: { type: 'deeplink', value: 'app://cashier' },
+        sourceIndex: 0
       })
     ).toEqual({ type: 'dismiss' });
 
@@ -146,6 +149,7 @@ describe('web resolution & sample fixtures', () => {
         label: 'Blank web url',
         style: 'primary',
         action: { type: 'url', value: 'https://should-not-use.example' },
+        sourceIndex: 0,
         webAction: { type: 'url', value: '   ' }
       })
     ).toEqual({ type: 'dismiss' });
@@ -154,9 +158,28 @@ describe('web resolution & sample fixtures', () => {
       resolveWebButtonAction({
         label: 'Custom',
         style: 'secondary',
-        action: { type: 'custom', customData: [{ key: 'screen', value: 'vip' }] }
+        action: { type: 'custom', customData: [{ key: 'screen', value: 'vip' }] },
+        sourceIndex: 0
       })
     ).toEqual({ type: 'custom', customData: { screen: 'vip' } });
+  });
+
+  it('keeps the delivered-array index when an unknown action drops a button', () => {
+    const content = parsePopupContent({
+      version: 1,
+      layout: 'modal',
+      size: 'md',
+      title: 'Hi',
+      buttons: [
+        { label: 'X', style: 'primary', action: { type: 'teleport' } },
+        { label: 'Y', style: 'primary', action: { type: 'dismiss' } }
+      ]
+    });
+    expect(content).not.toBeNull();
+    expect(content!.buttons).toHaveLength(1);
+    expect(content!.buttons[0]!.label).toBe('Y');
+    // Rendered first, but delivered second: click events must report 1.
+    expect(content!.buttons[0]!.sourceIndex).toBe(1);
   });
 
   it('resolveWebImageTapAction only accepts image.webTapAction with url', () => {

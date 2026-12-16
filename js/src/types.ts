@@ -51,6 +51,12 @@ export type PopupButton = {
   label: string;
   style: PopupButtonStyle;
   action: PopupAction;
+  /**
+   * Index in the delivered `content.buttons` array. Invalid actions are dropped before
+   * render, so the rendered list can compact; click events must report this index
+   * (API.md: `buttonIndex` indexes the delivered array).
+   */
+  sourceIndex: number;
   webAction?: PopupWebAction;
 };
 
@@ -191,6 +197,7 @@ export type ResolvedWebPopup = {
     label: string;
     style: PopupButtonStyle;
     action: ResolvedWebAction;
+    sourceIndex: number;
   }>;
   imageTapAction: { type: 'url'; value: string; openInNewTab: boolean } | null;
   close: PopupClose;

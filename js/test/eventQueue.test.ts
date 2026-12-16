@@ -154,4 +154,60 @@ describe('EventQueue', () => {
     await expect(queue.flush(client, ctxPlayer1)).rejects.toBeInstanceOf(PopupHttpError);
     expect(queue.size).toBe(1);
   });
+
+  it('propagates auth failure when an overlapping flush uses the same token', async () => {
+    const storage = createMemoryStorage();
+    const queue = new EventQueue({ storage });
+    let resolveFirst!: (value: Response) => void;
+    const firstResponse = new Promise<Response>((resolve) => {
+      resolveFirst = resolve;
+    });
+    const fetchMock = vi
+      .fn<typeof globalThis.fetch>()
+      .mockImplementationOnce(() => firstResponse)
+      .mockResolvedValue(new Response(null, { status: 204 }));
+    const client = new PopupClient(fetchMock);
+
+    queue.enqueue({ trackingId: 'trk_overlap', type: 'impression', at: '2026-10-28T09:20:01.000Z' }, ctxPlayer1);
+
+    const firstFlush = queue.flush(client, ctxPlayer1);
+    // Overlapping lifecycle flush with the identical auth context.
+    const overlapFlush = queue.flush(client, ctxPlayer1);
+
+    resolveFirst(new Response('', { status: 403 }));
+    await expect(firstFlush).rejects.toBeInstanceOf(PopupHttpError);
+    await expect(overlapFlush).rejects.toBeInstanceOf(PopupHttpError);
+    expect(queue.size).toBe(1);
+    // Must not retry the refused token via the pending same-token flush.
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('retries with a pending flush that replaces the player token', async () => {
+    const storage = createMemoryStorage();
+    const queue = new EventQueue({ storage });
+    let resolveFirst!: (value: Response) => void;
+    const firstResponse = new Promise<Response>((resolve) => {
+      resolveFirst = resolve;
+    });
+    const tokens: string[] = [];
+    const fetchMock = vi.fn<typeof globalThis.fetch>().mockImplementation((url, init) => {
+      const headers = init?.headers as Record<string, string>;
+      tokens.push(headers['x-player-token']!);
+      if (tokens.length === 1) return firstResponse;
+      return Promise.resolve(new Response(null, { status: 204 }));
+    });
+    const client = new PopupClient(fetchMock);
+
+    queue.enqueue({ trackingId: 'trk_replace', type: 'impression', at: '2026-10-28T09:20:01.000Z' }, ctxPlayer1);
+
+    const firstFlush = queue.flush(client, ctxPlayer1);
+    const refreshed = { ...ctxPlayer1, playerToken: 'tok1-refreshed' };
+    const overlapFlush = queue.flush(client, refreshed);
+
+    resolveFirst(new Response('', { status: 403 }));
+    await expect(firstFlush).resolves.toBeUndefined();
+    await expect(overlapFlush).resolves.toBeUndefined();
+    expect(queue.size).toBe(0);
+    expect(tokens).toEqual(['tok1', 'tok1-refreshed']);
+  });
 });

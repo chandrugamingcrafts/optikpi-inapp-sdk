@@ -14,15 +14,15 @@ export type ModalHandle = {
 };
 
 const MODAL_WIDTH_PX: Record<ResolvedWebPopup['size'], number> = {
-  sm: 320,
-  md: 400,
-  lg: 520
+  sm: 400,
+  md: 560,
+  lg: 720
 };
 
 const MODAL_MIN_HEIGHT_PX: Record<ResolvedWebPopup['size'], number> = {
-  sm: 200,
-  md: 280,
-  lg: 360
+  sm: 250,
+  md: 390,
+  lg: 500
 };
 
 function isDarkHex(hex: string): boolean {
@@ -379,11 +379,11 @@ export function renderModalPopup(
     buttonsEl.setAttribute('data-testid', 'optikpi-buttons');
 
     const isSingle = popup.buttons.length === 1;
-    popup.buttons.forEach((button, index) => {
+    popup.buttons.forEach((button) => {
       const btn = doc.createElement('button');
       btn.type = 'button';
       btn.className = `optikpi-button ${isSingle ? 'optikpi-button-single' : 'optikpi-button-multi'}`;
-      btn.setAttribute('data-testid', `optikpi-button-${index}`);
+      btn.setAttribute('data-testid', `optikpi-button-${button.sourceIndex}`);
       btn.textContent = button.label || 'Button';
 
       if (button.style === 'primary') {
@@ -398,7 +398,8 @@ export function renderModalPopup(
 
       btn.addEventListener('click', (event) => {
         event.stopPropagation();
-        callbacks.onButtonClick(index, button.action);
+        // Report the delivered-array index, not the compacted render index.
+        callbacks.onButtonClick(button.sourceIndex, button.action);
       });
 
       buttonsEl.appendChild(btn);

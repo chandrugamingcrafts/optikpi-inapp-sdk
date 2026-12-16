@@ -34,6 +34,8 @@ export class OptikpiInAppController {
   private lastFetchAtMs = 0;
   private nextCheckAfterSec = DEFAULT_NEXT_CHECK_SEC;
   private activeModal: ModalHandle | null = null;
+  /** Popup waiting to be shown once the tab is visible and no modal is open. */
+  private pendingPopup: { popup: InAppPopup; context: RequestContext } | null = null;
   private listenersAttached = false;
 
   constructor(deps?: SdkInternalDeps) {
@@ -51,6 +53,7 @@ export class OptikpiInAppController {
     } else if (this.doc.visibilityState === 'visible') {
       // Foreground is an explicit flush point, independent of popup fetch throttle.
       void this.flushEvents();
+      this.tryPresentPending();
       void this.fetchAndShowIfDue();
     }
   };
@@ -80,6 +83,7 @@ export class OptikpiInAppController {
     }
 
     this.closeActiveModal();
+    this.pendingPopup = null;
     this.onAction = options.onAction;
     this.client = new PopupClient(options.fetch);
     this.authPaused = false;
@@ -139,6 +143,7 @@ export class OptikpiInAppController {
     this.authPaused = false;
     if (playerChanged) {
       this.closeActiveModal();
+      this.pendingPopup = null;
       this.lastFetchAtMs = 0;
     }
 
@@ -149,6 +154,7 @@ export class OptikpiInAppController {
 
   logout(): void {
     this.closeActiveModal();
+    this.pendingPopup = null;
     this.eventQueue.cancelScheduledFlush();
     this.detachLifecycleListeners();
     this.context = null;
@@ -222,6 +228,16 @@ export class OptikpiInAppController {
       await this.flushEvents();
       if (this.authPaused || this.context !== currentContext) return;
 
+      // Recheck visibility after the async fetch: a hidden tab must not consume a popup.
+      if (this.doc.visibilityState !== 'visible') {
+        const candidate = this.selectNextPopup(result.popups);
+        if (candidate) {
+          this.pendingPopup = { popup: candidate, context: currentContext };
+          logDebug('deferred popup until document is visible');
+        }
+        return;
+      }
+
       const candidate = this.selectNextPopup(result.popups);
       if (candidate) {
         this.presentPopup(candidate, currentContext);
@@ -252,7 +268,19 @@ export class OptikpiInAppController {
   }
 
   private presentPopup(popup: InAppPopup, context: RequestContext): void {
-    this.closeActiveModal();
+    // Keep the open interaction; defer the newly fetched popup until it finishes.
+    if (this.activeModal) {
+      this.pendingPopup = { popup, context };
+      logDebug('deferred popup; active modal still open');
+      return;
+    }
+
+    if (this.doc.visibilityState !== 'visible') {
+      this.pendingPopup = { popup, context };
+      logDebug('deferred popup; document not visible');
+      return;
+    }
+
     const resolved = resolveWebPopup(popup.content);
 
     const handle = renderModalPopup(
@@ -270,6 +298,7 @@ export class OptikpiInAppController {
             context
           );
           this.executeAction(action);
+          this.tryPresentPending();
         },
         onImageTap: (tapAction) => {
           this.closeActiveModal();
@@ -282,6 +311,7 @@ export class OptikpiInAppController {
             context
           );
           this.openUrl(tapAction.value, tapAction.openInNewTab);
+          this.tryPresentPending();
         },
         onDismiss: () => {
           this.closeActiveModal();
@@ -293,10 +323,19 @@ export class OptikpiInAppController {
             },
             context
           );
+          this.tryPresentPending();
         }
       },
       this.doc
     );
+
+    // Final visibility check after sync DOM work: only then is the popup "drawn".
+    if (this.doc.visibilityState !== 'visible') {
+      handle.destroy();
+      this.pendingPopup = { popup, context };
+      logDebug('deferred popup after render; document not visible');
+      return;
+    }
 
     this.activeModal = handle;
     this.shownStore.markShown(popup.id);
@@ -308,6 +347,20 @@ export class OptikpiInAppController {
       },
       context
     );
+  }
+
+  private tryPresentPending(): void {
+    if (!this.pendingPopup || this.activeModal || this.authPaused) return;
+    if (this.doc.visibilityState !== 'visible') return;
+
+    const pending = this.pendingPopup;
+    this.pendingPopup = null;
+
+    if (this.shownStore.has(pending.popup.id)) return;
+    if (pending.popup.expiresAt && pending.popup.expiresAt.getTime() <= this.now()) return;
+
+    const flushContext = this.activeContextForOwner(pending.context) ?? pending.context;
+    this.presentPopup(pending.popup, flushContext);
   }
 
   private trackEvent(event: PopupEvent, ownerContext: RequestContext): void {
