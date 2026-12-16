@@ -35,23 +35,6 @@ public final class MockPopupSource extends PopupSource {
     this.playerData = playerData;
   }
 
-  /** Parses `optikpi_mock/layouts/{layout}.json` from the SDK assets (for {@code showTest}). */
-  @androidx.annotation.Nullable
-  public static PopupContent loadLayout(Context context, String layout) {
-    try {
-      return new MockPopupSource(context).parseLayout(layout);
-    } catch (Exception e) {
-      InAppLog.log("mock layout failed: " + layout);
-      return null;
-    }
-  }
-
-  private PopupContent parseLayout(String layout) throws Exception {
-    String json = readAsset("optikpi_mock/layouts/" + layout + ".json");
-    JSONObject contentJson = new JSONObject(fillMergeTags(new JSONObject(json)));
-    return PopupContent.tryParse(contentJson);
-  }
-
   @Override
   public boolean needsPlayerToken() {
     return false;
@@ -63,18 +46,13 @@ public final class MockPopupSource extends PopupSource {
     Instant now = Instant.now();
     String[] layouts =
         new String[] {
-          "modal-video",
-          "fullscreen-gif",
-          "modal",
-          "fullscreen",
-          "bottomSheet",
-          "banner",
-          "toast",
-          "imageOnly"
+          "modal", "fullscreen", "bottomSheet", "banner", "toast", "imageOnly"
         };
     for (int i = 0; i < layouts.length; i++) {
       String layout = layouts[i];
-      PopupContent content = parseLayout(layout);
+      String json = readAsset("optikpi_mock/layouts/" + layout + ".json");
+      JSONObject contentJson = new JSONObject(fillMergeTags(new JSONObject(json)));
+      PopupContent content = PopupContent.tryParse(contentJson);
       if (content == null) {
         continue;
       }
