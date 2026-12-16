@@ -27,6 +27,17 @@ public final class PopupContentJson {
       if (content.image.tapAction != null) {
         actionJson(content.image.tapAction, image, "tapAction");
       }
+      if (content.image.webTapAction != null) {
+        JSONObject tap = new JSONObject();
+        tap.put("type", "url");
+        if (content.image.webTapAction.value != null) {
+          tap.put("value", content.image.webTapAction.value);
+        }
+        if (content.image.webTapAction.openInNewTab != null) {
+          tap.put("openInNewTab", content.image.webTapAction.openInNewTab);
+        }
+        image.put("webTapAction", tap);
+      }
       json.put("image", image);
     }
     if (content.title != null) {
@@ -41,6 +52,17 @@ public final class PopupContentJson {
       b.put("label", button.label);
       b.put("style", button.style.name());
       actionJson(button.action, b, "action");
+      if (button.webAction != null) {
+        JSONObject web = new JSONObject();
+        web.put("type", button.webAction.type.name());
+        if (button.webAction.value != null) {
+          web.put("value", button.webAction.value);
+        }
+        if (button.webAction.openInNewTab != null) {
+          web.put("openInNewTab", button.webAction.openInNewTab);
+        }
+        b.put("webAction", web);
+      }
       buttons.put(b);
     }
     json.put("buttons", buttons);
@@ -77,6 +99,55 @@ public final class PopupContentJson {
     }
     if (content.getSpec().positions != null) {
       json.put("position", content.position != null ? content.position.name() : JSONObject.NULL);
+    }
+    if (content.video != null) {
+      JSONObject video = new JSONObject();
+      video.put("url", content.video.url);
+      if (content.video.posterUrl != null) {
+        video.put("posterUrl", content.video.posterUrl);
+      }
+      video.put("loop", content.video.loop);
+      video.put("muted", content.video.muted);
+      json.put("video", video);
+    }
+    if (content.fullscreenBackground != null) {
+      json.put("fullscreenBackground", content.fullscreenBackground.name());
+    }
+    if (content.overlay != null) {
+      JSONObject overlay = new JSONObject();
+      overlay.put("mode", content.overlay.mode.name());
+      overlay.put("color", colorHex(content.overlay.color));
+      if (content.overlay.endColor != null) {
+        overlay.put("endColor", colorHex(content.overlay.endColor));
+      }
+      overlay.put("angle", content.overlay.angle);
+      if (content.overlay.css != null) {
+        overlay.put("css", content.overlay.css);
+      }
+      if (content.overlay.opacity != null) {
+        overlay.put("opacity", content.overlay.opacity);
+      }
+      json.put("overlay", overlay);
+    }
+    if (content.contentLevel != null) {
+      json.put("contentLevel", content.contentLevel.value);
+    }
+    if (content.webLayout != null) {
+      json.put("webLayout", content.webLayout.name());
+    }
+    if (content.webSize != null) {
+      json.put("webSize", content.webSize.name());
+    }
+    if (content.webContentLevel != null) {
+      json.put("webContentLevel", content.webContentLevel);
+    }
+    if (content.webImage != null) {
+      JSONObject webImage = new JSONObject();
+      webImage.put("url", content.webImage.url);
+      if (content.webImage.alt != null) {
+        webImage.put("alt", content.webImage.alt);
+      }
+      json.put("webImage", webImage);
     }
     return json;
   }

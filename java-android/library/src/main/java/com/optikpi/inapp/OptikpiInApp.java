@@ -147,6 +147,12 @@ public final class OptikpiInApp {
     OptikpiInAppController.getInstance(context).showTest(content);
   }
 
+  /** Bundled layout JSON under {@code assets/optikpi_mock/layouts/}, for debug menus. */
+  @androidx.annotation.Nullable
+  public static PopupContent mockLayout(Context context, String layout) {
+    return MockPopupSource.loadLayout(context, layout);
+  }
+
   public static PopupSource mockSource(Context context) {
     return new MockPopupSource(context);
   }
