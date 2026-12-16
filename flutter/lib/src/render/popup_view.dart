@@ -644,29 +644,35 @@ class _Layout {
     );
   }
 
+  Widget? _imageOnlyMediaChild() {
+    if (content.video != null) {
+      return GestureDetector(
+        key: PopupKeys.image,
+        behavior: HitTestBehavior.opaque,
+        onTap: view.onImageTap,
+        child: Semantics(
+          button: true,
+          child: PopupMediaView(
+            video: content.video,
+            image: content.image,
+            images: view.images,
+            placeholder: _white,
+            videoBuilder: view.videoBuilder,
+            videoKey: PopupKeys.video,
+          ),
+        ),
+      );
+    }
+    if (content.image != null) {
+      return _image(forceTappable: true);
+    }
+    return null;
+  }
+
   Widget _imageOnly() {
     final iab = content.size == PopupSize.iab_300x250;
     final size = _fitRatio(_cardWidth(content.size), iab ? 300 / 250 : 4 / 5);
-    final hasMedia = content.hasMedia;
-    final Widget mediaChild =
-        content.video != null
-            ? GestureDetector(
-              key: PopupKeys.image,
-              behavior: HitTestBehavior.opaque,
-              onTap: view.onImageTap,
-              child: Semantics(
-                button: true,
-                child: PopupMediaView(
-                  video: content.video,
-                  image: content.image,
-                  images: view.images,
-                  placeholder: _white,
-                  videoBuilder: view.videoBuilder,
-                  videoKey: PopupKeys.video,
-                ),
-              ),
-            )
-            : _image(forceTappable: true);
+    final mediaChild = _imageOnlyMediaChild();
     return Stack(
       children: [
         _overlay(),
@@ -689,7 +695,7 @@ class _Layout {
             ),
             child: Stack(
               children: [
-                if (hasMedia) Positioned.fill(child: mediaChild),
+                if (mediaChild != null) Positioned.fill(child: mediaChild),
                 _closeButton(dark: true),
               ],
             ),

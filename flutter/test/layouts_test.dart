@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:optikpi_inapp/optikpi_inapp.dart';
 
+import 'support/contract_fixtures.dart';
+
 class Taps {
   final List<String> log = [];
 }
@@ -73,6 +75,25 @@ void main() {
       ]);
     });
   }
+
+  testWidgets('imageOnly without image or video renders an empty closable card', (tester) async {
+    final fixture = readFixture('content-cases.json') as Map<String, dynamic>;
+    final base = fixture['base'] as Map<String, dynamic>;
+    final caseMap = (fixture['cases'] as List).cast<Map<String, dynamic>>().firstWhere(
+      (c) => c['name'] == 'imageOnly drops buttons and text',
+    );
+    final content = PopupContent.tryParse(contentCaseInput(base, caseMap))!;
+    expect(content.layout, PopupLayout.imageOnly);
+    expect(content.hasMedia, isFalse);
+
+    final taps = await pumpView(tester, content);
+    expect(tester.takeException(), isNull);
+    expect(find.byKey(PopupKeys.card), findsOneWidget);
+    expect(find.byKey(PopupKeys.image), findsNothing);
+
+    await tester.tap(find.byKey(PopupKeys.close));
+    expect(taps.log, ['close']);
+  });
 
   testWidgets('tap outside closes only when tapOutsideToClose', (tester) async {
     final modal = samples[PopupLayout.modal]!;
