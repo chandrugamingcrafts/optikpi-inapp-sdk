@@ -491,4 +491,107 @@ describe('Modal renderer (Shadow DOM)', () => {
 
     handle.destroy();
   });
+
+  it('omits the media overlay when fullscreenBackground is color', () => {
+    const content = parsePopupContent({
+      version: 1,
+      layout: 'modal',
+      size: 'md',
+      title: 'Color only',
+      body: 'Readable text',
+      theme: {
+        background: '#FFFFFF',
+        text: '#101828',
+        primary: '#7F56D9',
+        overlayOpacity: 0.5,
+        radius: 16
+      },
+      fullscreenBackground: 'color',
+      overlay: { mode: 'solid', color: '#000000', opacity: 1 },
+      image: { url: 'https://cdn.example/unused.png', alt: 'unused' },
+      buttons: [{ label: 'Ok', style: 'primary', action: { type: 'dismiss' } }]
+    })!;
+    const resolved = resolveWebPopup(content);
+    expect(resolved.showMedia).toBe(false);
+
+    const handle = renderModalPopup(resolved, {
+      onButtonClick: vi.fn(),
+      onImageTap: vi.fn(),
+      onDismiss: vi.fn()
+    });
+
+    expect(handle.shadowRoot.querySelector('[data-testid="optikpi-overlay"]')).toBeNull();
+    const modal = handle.shadowRoot.querySelector<HTMLElement>('[data-testid="optikpi-modal"]')!;
+    expect(modal.style.color).toBe('rgb(16, 24, 40)');
+
+    handle.destroy();
+  });
+
+  it('activates tappable media from the keyboard', () => {
+    const onImageTap = vi.fn();
+    const content = parsePopupContent({
+      version: 1,
+      layout: 'modal',
+      size: 'md',
+      title: 'Tap image',
+      image: {
+        url: 'https://cdn.example/hero.png',
+        alt: 'Summer offer',
+        webTapAction: { type: 'url', value: 'https://example.com/offer', openInNewTab: true }
+      },
+      fullscreenBackground: 'image',
+      buttons: []
+    })!;
+    const resolved = resolveWebPopup(content);
+    const handle = renderModalPopup(resolved, {
+      onButtonClick: vi.fn(),
+      onImageTap,
+      onDismiss: vi.fn()
+    });
+
+    const img = handle.shadowRoot.querySelector<HTMLImageElement>('[data-testid="optikpi-image"]')!;
+    expect(img.getAttribute('role')).toBe('button');
+    expect(img.tabIndex).toBe(0);
+
+    img.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    expect(onImageTap).toHaveBeenCalledWith({
+      type: 'url',
+      value: 'https://example.com/offer',
+      openInNewTab: true
+    });
+
+    handle.destroy();
+  });
+
+  it('moves focus into the dialog and restores it on destroy', async () => {
+    const trigger = document.createElement('button');
+    trigger.type = 'button';
+    trigger.textContent = 'Open';
+    document.body.appendChild(trigger);
+    trigger.focus();
+    expect(document.activeElement).toBe(trigger);
+
+    const content = parsePopupContent({
+      version: 1,
+      layout: 'modal',
+      size: 'sm',
+      title: 'Focus trap',
+      close: { show: true, position: 'topRight', tapOutsideToClose: false },
+      buttons: [{ label: 'Go', style: 'primary', action: { type: 'dismiss' } }]
+    })!;
+    const resolved = resolveWebPopup(content);
+    const handle = renderModalPopup(resolved, {
+      onButtonClick: vi.fn(),
+      onImageTap: vi.fn(),
+      onDismiss: vi.fn()
+    });
+
+    await Promise.resolve();
+    const closeBtn = handle.shadowRoot.querySelector<HTMLButtonElement>('[data-testid="optikpi-close"]');
+    expect(handle.shadowRoot.activeElement).toBe(closeBtn);
+
+    handle.destroy();
+    expect(document.activeElement).toBe(trigger);
+    trigger.remove();
+  });
 });

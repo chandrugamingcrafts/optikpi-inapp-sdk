@@ -91,6 +91,51 @@ function createCloseIconSvg(doc: Document): SVGSVGElement {
   return svg;
 }
 
+type ImageTapAction = { type: 'url'; value: string; openInNewTab: boolean };
+
+function attachTappableMedia(
+  el: HTMLElement,
+  label: string | undefined,
+  tapAction: ImageTapAction,
+  onImageTap: (action: ImageTapAction) => void
+): void {
+  el.classList.add('optikpi-media-tappable');
+  el.tabIndex = 0;
+  el.setAttribute('role', 'button');
+  const ariaLabel = label?.trim();
+  if (ariaLabel) el.setAttribute('aria-label', ariaLabel);
+  else el.setAttribute('aria-label', 'Open link');
+
+  const activate = (event: Event) => {
+    event.stopPropagation();
+    if (event instanceof KeyboardEvent && event.key === ' ') {
+      event.preventDefault();
+    }
+    onImageTap(tapAction);
+  };
+
+  el.addEventListener('click', activate);
+  el.addEventListener('keydown', (event: KeyboardEvent) => {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      activate(event);
+    }
+  });
+}
+
+function collectFocusables(root: ShadowRoot): HTMLElement[] {
+  const nodes = root.querySelectorAll<HTMLElement>(
+    'button:not([disabled]), [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
+  );
+  return Array.from(nodes);
+}
+
+function focusedInShadow(shadowRoot: ShadowRoot, host: HTMLElement): HTMLElement | null {
+  const inner = shadowRoot.activeElement;
+  if (inner && inner !== host) return inner as HTMLElement;
+  return null;
+}
+
 const SHADOW_STYLES = `
 :host {
   all: initial;
@@ -136,6 +181,10 @@ const SHADOW_STYLES = `
 }
 .optikpi-media-tappable {
   cursor: pointer;
+}
+.optikpi-media-tappable:focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: 2px;
 }
 .optikpi-overlay {
   position: absolute;
@@ -308,11 +357,38 @@ export function renderModalPopup(
   };
 
   let destroyed = false;
+  const previousFocus = doc.activeElement instanceof HTMLElement ? doc.activeElement : null;
 
   const onKeyDown = (event: KeyboardEvent) => {
-    if (event.key === 'Escape' && !destroyed) {
+    if (destroyed) return;
+    if (event.key === 'Escape') {
       event.preventDefault();
       callbacks.onDismiss();
+      return;
+    }
+    if (event.key !== 'Tab') return;
+
+    const focusables = collectFocusables(shadowRoot);
+    if (focusables.length === 0) return;
+
+    const current = focusedInShadow(shadowRoot, host);
+    if (!current || !focusables.includes(current)) {
+      event.preventDefault();
+      focusables[0]!.focus();
+      return;
+    }
+
+    const index = focusables.indexOf(current);
+    if (event.shiftKey) {
+      if (index <= 0) {
+        event.preventDefault();
+        focusables[focusables.length - 1]!.focus();
+      }
+      return;
+    }
+    if (index >= focusables.length - 1) {
+      event.preventDefault();
+      focusables[0]!.focus();
     }
   };
 
@@ -321,6 +397,9 @@ export function renderModalPopup(
     destroyed = true;
     doc.removeEventListener('keydown', onKeyDown);
     host.remove();
+    if (previousFocus?.isConnected) {
+      previousFocus.focus();
+    }
   };
 
   backdrop.addEventListener('click', (event) => {
@@ -331,14 +410,9 @@ export function renderModalPopup(
 
   // Media background (MP4 video with fallback to still image, or still image / gradient)
   if (popup.showMedia) {
-    const attachTap = (el: HTMLElement) => {
+    const attachTap = (el: HTMLElement, mediaLabel?: string) => {
       if (!popup.imageTapAction) return;
-      const tapAction = popup.imageTapAction;
-      el.classList.add('optikpi-media-tappable');
-      el.addEventListener('click', (event) => {
-        event.stopPropagation();
-        callbacks.onImageTap(tapAction);
-      });
+      attachTappableMedia(el, mediaLabel, popup.imageTapAction, callbacks.onImageTap);
     };
 
     if (popup.video?.url) {
@@ -359,7 +433,7 @@ export function renderModalPopup(
           backingImageAvailable = false;
           if (videoFailed) enterNoMediaState();
         });
-        attachTap(backingEl);
+        attachTap(backingEl, stillImage.alt);
         stack.appendChild(backingEl);
         modal.appendChild(stack);
         mediaHost = stack;
@@ -383,7 +457,7 @@ export function renderModalPopup(
       videoEl.setAttribute('playsinline', '');
       videoEl.setAttribute('data-testid', 'optikpi-video');
       videoEl.className = 'optikpi-media';
-      attachTap(videoEl);
+      attachTap(videoEl, stillImage?.alt);
 
       videoEl.addEventListener('error', () => {
         if (!videoEl.isConnected) return;
@@ -397,13 +471,13 @@ export function renderModalPopup(
       mediaHost.appendChild(videoEl);
     } else if (popup.image?.url) {
       const imgEl = createStillImageElement(doc, popup.image, enterNoMediaState);
-      attachTap(imgEl);
+      attachTap(imgEl, popup.image.alt);
       modal.appendChild(imgEl);
     }
   }
 
   // Media overlay
-  if (popup.overlay) {
+  if (popup.showMedia && popup.overlay) {
     mediaOverlayEl = doc.createElement('div');
     mediaOverlayEl.className = 'optikpi-overlay';
     mediaOverlayEl.setAttribute('data-testid', 'optikpi-overlay');
@@ -506,6 +580,22 @@ export function renderModalPopup(
 
   doc.addEventListener('keydown', onKeyDown);
   (doc.body ?? doc.documentElement).appendChild(host);
+
+  queueMicrotask(() => {
+    if (destroyed) return;
+    const focusables = collectFocusables(shadowRoot);
+    const target =
+      closeBtn ??
+      (focusables.find((el) => el.getAttribute('data-testid')?.startsWith('optikpi-button-')) ??
+        null) ??
+      (focusables.find((el) => el.classList.contains('optikpi-media-tappable')) ?? null);
+    if (target) {
+      target.focus();
+      return;
+    }
+    modal.tabIndex = -1;
+    modal.focus();
+  });
 
   return { host, shadowRoot, destroy };
 }
