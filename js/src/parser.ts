@@ -730,6 +730,7 @@ export function resolveWebPopup(content: PopupContent): ResolvedWebPopup {
     buttons,
     imageTapAction: resolveWebImageTapAction(content),
     close: content.close,
-    theme: content.theme
+    theme: content.theme,
+    autoDismissSec: content.autoDismissSec
   };
 }

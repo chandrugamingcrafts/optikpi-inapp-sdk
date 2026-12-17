@@ -614,6 +614,140 @@ describe('PopupClient & fetch lifecycle', () => {
     vi.useRealTimers();
   });
 
+  it('auto-dismisses toast content after autoDismissSec and records dismiss', async () => {
+    vi.useFakeTimers();
+    const storage = createMemoryStorage();
+    const posts: string[] = [];
+    const fetchMock = vi.fn<typeof globalThis.fetch>().mockImplementation(async (url, init) => {
+      const urlStr = String(url);
+      if (urlStr.endsWith('/v1/inapp/popups')) {
+        return new Response(
+          JSON.stringify({
+            popups: [
+              {
+                id: 'pop_toast',
+                trackingId: 'trk_toast',
+                createdAt: '2026-10-29T10:00:00Z',
+                content: {
+                  version: 1,
+                  layout: 'toast',
+                  size: 'sm',
+                  title: 'Quick toast',
+                  autoDismissSec: 1,
+                  close: { show: false, tapOutsideToClose: false }
+                }
+              }
+            ],
+            nextCheckAfterSec: 60
+          }),
+          { status: 200 }
+        );
+      }
+      if (urlStr.endsWith('/ingest/popup')) {
+        posts.push(init?.body as string);
+        return new Response(null, { status: 204 });
+      }
+      return new Response(null, { status: 204 });
+    });
+
+    const sdk = new OptikpiInAppController({ storage, now: () => 1_000_000 });
+    try {
+      await sdk.init({
+        apiKey: 'key',
+        playerToken: makeToken('p1', 'w1'),
+        baseUrl: 'https://dev.optikpi.com/apigw',
+        fetch: fetchMock
+      });
+
+      expect(document.querySelector('[data-optikpi-inapp-host]')).not.toBeNull();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(document.querySelector('[data-optikpi-inapp-host]')).toBeNull();
+      await vi.advanceTimersByTimeAsync(2100);
+      expect(posts.some((body) => body.includes('"type":"dismiss"'))).toBe(true);
+    } finally {
+      sdk.logout();
+      vi.useRealTimers();
+    }
+  });
+
+  it('presents a pending popup when setPlayerToken resumes after ingest auth pause', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const storage = createMemoryStorage();
+    storage.setItem(
+      'optikpi_inapp.events',
+      JSON.stringify([
+        {
+          id: 'q1',
+          workspaceId: 'w1',
+          playerId: 'p1',
+          event: { type: 'dismiss', trackingId: 'trk_old', at: '2026-10-28T09:00:00.000Z' }
+        }
+      ])
+    );
+    Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+
+    let resolvePopup!: (value: Response) => void;
+    const popupResponse = new Promise<Response>((resolve) => {
+      resolvePopup = resolve;
+    });
+    let popupFetches = 0;
+    const fetchMock = vi.fn<typeof globalThis.fetch>().mockImplementation((url) => {
+      const urlStr = String(url);
+      if (urlStr.endsWith('/v1/inapp/popups')) {
+        popupFetches += 1;
+        if (popupFetches === 1) return popupResponse;
+        return new Promise(() => {});
+      }
+      if (urlStr.endsWith('/ingest/popup')) {
+        return Promise.resolve(new Response('', { status: 403 }));
+      }
+      return new Response(null, { status: 204 });
+    });
+
+    const sdk = new OptikpiInAppController({ storage });
+    const initPromise = sdk.init({
+      apiKey: 'key',
+      playerToken: makeToken('p1', 'w1'),
+      baseUrl: 'https://dev.optikpi.com/apigw',
+      fetch: fetchMock
+    });
+
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    resolvePopup(
+      new Response(
+        JSON.stringify({
+          popups: [
+            {
+              id: 'pop_pending',
+              trackingId: 'trk_pending',
+              createdAt: '2026-10-29T10:00:00Z',
+              content: { version: 1, layout: 'modal', size: 'md', title: 'Waiting' }
+            }
+          ],
+          nextCheckAfterSec: 60
+        }),
+        { status: 200 }
+      )
+    );
+    await initPromise;
+    expect(document.querySelector('[data-optikpi-inapp-host]')).toBeNull();
+
+    Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    expect(document.querySelector('[data-optikpi-inapp-host]')).toBeNull();
+
+    const refresh = sdk.setPlayerToken(makeToken('p1', 'w1'));
+    await Promise.resolve();
+    await vi.waitFor(() => {
+      expect(document.querySelector('[data-optikpi-inapp-host]')).not.toBeNull();
+    });
+    expect(popupFetches).toBe(2);
+    void refresh;
+
+    sdk.logout();
+  });
+
   it('does not mark shown or send impression while the document is hidden', async () => {
     const storage = createMemoryStorage();
     Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });

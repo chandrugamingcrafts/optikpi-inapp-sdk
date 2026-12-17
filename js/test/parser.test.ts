@@ -219,4 +219,24 @@ describe('web resolution & sample fixtures', () => {
       opacity: 0.5
     });
   });
+
+  it('carries autoDismissSec through resolveWebPopup for banner and toast layouts', () => {
+    const toast = parsePopupContent({
+      version: 1,
+      layout: 'toast',
+      size: 'sm',
+      title: 'Hi',
+      autoDismissSec: 4.2
+    })!;
+    expect(resolveWebPopup(toast).autoDismissSec).toBe(5);
+
+    const modal = parsePopupContent({
+      version: 1,
+      layout: 'modal',
+      size: 'md',
+      title: 'Modal',
+      autoDismissSec: 5
+    })!;
+    expect(resolveWebPopup(modal).autoDismissSec).toBeUndefined();
+  });
 });

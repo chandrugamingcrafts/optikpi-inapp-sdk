@@ -309,6 +309,50 @@ describe('EventQueue', () => {
     expect(queue.size).toBe(1);
   });
 
+  it('preserves a concurrent enqueue when keepalive remainder commits sent ids', async () => {
+    const storage = createMemoryStorage();
+    const queueA = new EventQueue({ storage });
+    const queueB = new EventQueue({ storage });
+    queueA.enqueue(
+      { trackingId: 'trk_inflight', type: 'impression', at: '2026-10-28T09:20:01.000Z' },
+      ctxPlayer1
+    );
+
+    let resolveFirst!: (value: Response) => void;
+    const firstResponse = new Promise<Response>((resolve) => {
+      resolveFirst = resolve;
+    });
+    let resolveRemainder!: (value: Response) => void;
+    const remainderResponse = new Promise<Response>((resolve) => {
+      resolveRemainder = resolve;
+    });
+    let calls = 0;
+    const fetchMock = vi.fn<typeof globalThis.fetch>().mockImplementation(() => {
+      calls += 1;
+      if (calls === 1) return firstResponse;
+      if (calls === 2) return remainderResponse;
+      return Promise.resolve(new Response(null, { status: 204 }));
+    });
+    const client = new PopupClient(fetchMock);
+
+    const pending = queueA.flush(client, ctxPlayer1);
+    queueA.enqueue(
+      { trackingId: 'trk_click', type: 'click', at: '2026-10-28T09:20:02.000Z', buttonIndex: 0 },
+      ctxPlayer1
+    );
+    void queueA.flush(client, ctxPlayer1, { keepalive: true });
+    expect(queueB.enqueue(
+      { trackingId: 'trk_late', type: 'dismiss', at: '2026-10-28T09:20:03.000Z' },
+      ctxPlayer1
+    )).toBe(true);
+
+    resolveFirst(new Response(null, { status: 204 }));
+    await pending;
+    resolveRemainder(new Response(null, { status: 204 }));
+    await vi.waitFor(() => expect(queueA.size).toBe(1));
+    expect(queueB.size).toBe(1);
+  });
+
   it('sends a keepalive remainder immediately when unload overlaps an in-flight post', async () => {
     const storage = createMemoryStorage();
     const queue = new EventQueue({ storage });

@@ -514,6 +514,17 @@ export class EventQueue {
     return writeJsonArray(this.storage, EventQueue.QUEUE_KEY, trimmed);
   }
 
+  /** Caller must hold the storage lock when used from overlapping flush paths. */
+  private commitQueueWithoutSentIds(sentIds: Set<string>): void {
+    for (let attempt = 0; attempt < 16; attempt++) {
+      const remaining = this.readQueue().filter((item) => !sentIds.has(item.id));
+      this.writeQueue(remaining);
+      if (!this.readQueue().some((item) => sentIds.has(item.id))) {
+        return;
+      }
+    }
+  }
+
   private readTracked(): string[] {
     return readJsonArray<unknown>(this.storage, EventQueue.TRACKED_KEY).filter(
       (item): item is string => typeof item === 'string'
@@ -724,8 +735,11 @@ export class EventQueue {
         { keepalive: true }
       )
       .then(() => {
-        const remaining = this.readQueue().filter((item) => !sentIds.has(item.id));
-        this.writeQueue(remaining);
+        try {
+          withSyncStorageLock(this.storage, () => this.commitQueueWithoutSentIds(sentIds));
+        } catch {
+          logDebug('keepalive remainder could not commit queue removal');
+        }
       })
       .catch((error: unknown) => {
         for (const id of sentIds) this.handedOffIds.delete(id);
@@ -785,13 +799,7 @@ export class EventQueue {
       }
 
       await withAsyncStorageLock(this.storage, () => {
-        for (let attempt = 0; attempt < 16; attempt++) {
-          const remaining = this.readQueue().filter((item) => !sentIds.has(item.id));
-          this.writeQueue(remaining);
-          if (!this.readQueue().some((item) => sentIds.has(item.id))) {
-            return;
-          }
-        }
+        this.commitQueueWithoutSentIds(sentIds);
       });
       for (const id of sentIds) this.inflightIds.delete(id);
     }

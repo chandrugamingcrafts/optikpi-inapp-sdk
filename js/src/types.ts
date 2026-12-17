@@ -203,6 +203,7 @@ export type ResolvedWebPopup = {
   imageTapAction: { type: 'url'; value: string; openInNewTab: boolean } | null;
   close: PopupClose;
   theme: PopupTheme;
+  autoDismissSec?: number;
 };
 
 export type OptikpiActionEvent = {

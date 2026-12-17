@@ -42,6 +42,7 @@ export class OptikpiInAppController {
   private claimRetryTimer: ReturnType<typeof setTimeout> | null = null;
   private claimRetries = 0;
   private listenersAttached = false;
+  private autoDismissTimer: ReturnType<typeof setTimeout> | null = null;
 
   private static readonly CLAIM_RETRY_MS = 50;
   /** Covers the shared mutex TTL so a busy lock does not wait for the next fetch. */
@@ -172,6 +173,7 @@ export class OptikpiInAppController {
       this.attachLifecycleListeners();
     }
 
+    this.tryPresentPending();
     void this.flushEvents();
     if (this.authPaused) return;
     await this.fetchAndShow();
@@ -224,10 +226,39 @@ export class OptikpiInAppController {
   }
 
   private closeActiveModal(): void {
+    this.cancelAutoDismiss();
     if (this.activeModal) {
       this.activeModal.destroy();
       this.activeModal = null;
     }
+  }
+
+  private cancelAutoDismiss(): void {
+    if (this.autoDismissTimer !== null) {
+      clearTimeout(this.autoDismissTimer);
+      this.autoDismissTimer = null;
+    }
+  }
+
+  private scheduleAutoDismiss(popup: InAppPopup, context: RequestContext): void {
+    this.cancelAutoDismiss();
+    const sec = popup.content.autoDismissSec;
+    if (sec === undefined || sec <= 0) return;
+
+    this.autoDismissTimer = setTimeout(() => {
+      this.autoDismissTimer = null;
+      if (!this.activeModal || !this.context) return;
+      this.closeActiveModal();
+      this.trackEvent(
+        {
+          trackingId: popup.trackingId,
+          type: 'dismiss',
+          at: new Date(this.now()).toISOString()
+        },
+        context
+      );
+      this.tryPresentPending();
+    }, sec * 1000);
   }
 
   private async fetchAndShowIfDue(): Promise<void> {
@@ -253,22 +284,23 @@ export class OptikpiInAppController {
       this.lastFetchAtMs = this.now();
       this.nextCheckAfterSec = clampNextCheckAfterSec(result.nextCheckAfterSec);
       void this.flushEvents();
-      if (this.authPaused || this.context !== currentContext) return;
 
-      // Recheck visibility after the async fetch: a hidden tab must not consume a popup.
+      const candidate = this.selectNextPopup(result.popups);
+      if (!candidate) return;
+
       if (this.doc.visibilityState !== 'visible') {
-        const candidate = this.selectNextPopup(result.popups);
-        if (candidate) {
-          this.pendingPopup = { popup: candidate, context: currentContext };
-          logDebug('deferred popup until document is visible');
-        }
+        this.pendingPopup = { popup: candidate, context: currentContext };
+        logDebug('deferred popup until document is visible');
         return;
       }
 
-      const candidate = this.selectNextPopup(result.popups);
-      if (candidate) {
-        this.presentPopup(candidate, currentContext);
+      if (this.authPaused || this.context !== currentContext) {
+        this.pendingPopup = { popup: candidate, context: currentContext };
+        logDebug('deferred popup until authentication resumes');
+        return;
       }
+
+      this.presentPopup(candidate, currentContext);
     } catch (error) {
       if (error instanceof PopupHttpError && error.isAuthFailure) {
         // Ignore auth failures from obsolete in-flight requests after token/context replacement.
@@ -396,6 +428,7 @@ export class OptikpiInAppController {
       },
       context
     );
+    this.scheduleAutoDismiss(popup, context);
   }
 
   private scheduleClaimRetry(): void {
