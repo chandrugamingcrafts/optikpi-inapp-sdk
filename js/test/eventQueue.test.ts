@@ -272,6 +272,53 @@ describe('EventQueue', () => {
   });
 });
 
+describe('storage lock resilience', () => {
+  it('still enqueues when the mutex setItem throws (quota / unavailable)', () => {
+    const data = new Map<string, string>();
+    const storage: StorageAdapter = {
+      getItem: (k) => data.get(k) ?? null,
+      setItem: (k, v) => {
+        if (k === 'optikpi_inapp.lock') {
+          throw new DOMException('QuotaExceededError');
+        }
+        data.set(k, v);
+      },
+      removeItem: (k) => {
+        data.delete(k);
+      }
+    };
+    const queue = new EventQueue({ storage });
+    expect(() =>
+      queue.enqueue(
+        { trackingId: 'trk_quota', type: 'impression', at: '2026-10-28T09:20:01.000Z' },
+        ctxPlayer1
+      )
+    ).not.toThrow();
+    expect(queue.size).toBe(1);
+  });
+
+  it('skips a scheduled flush when isEligible returns false after auth pause', async () => {
+    vi.useFakeTimers();
+    const storage = createMemoryStorage();
+    const queue = new EventQueue({ storage, debounceMs: 2000 });
+    const fetchMock = vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response(null, { status: 204 }));
+    const client = new PopupClient(fetchMock);
+
+    queue.enqueue(
+      { trackingId: 'trk_paused', type: 'dismiss', at: '2026-10-28T09:20:01.000Z' },
+      ctxPlayer1
+    );
+    let eligible = true;
+    queue.scheduleFlush(client, ctxPlayer1, undefined, () => eligible);
+
+    eligible = false;
+    await vi.advanceTimersByTimeAsync(2100);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(queue.size).toBe(1);
+    vi.useRealTimers();
+  });
+});
+
 describe('ShownStore cross-tab sync', () => {
   it('sees IDs written by another store instance on the same storage', () => {
     const shared = createMemoryStorage();

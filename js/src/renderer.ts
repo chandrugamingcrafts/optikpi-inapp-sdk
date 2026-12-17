@@ -44,7 +44,8 @@ function buildGradientBackground(url: string): string {
 
 function createStillImageElement(
   doc: Document,
-  image: { url: string; alt?: string }
+  image: { url: string; alt?: string },
+  onTerminalFailure?: () => void
 ): HTMLElement {
   if (image.url.startsWith('gradient:')) {
     const div = doc.createElement('div');
@@ -63,6 +64,13 @@ function createStillImageElement(
   img.alt = image.alt ?? '';
   img.setAttribute('data-testid', 'optikpi-image');
   img.className = 'optikpi-media';
+  if (onTerminalFailure) {
+    img.addEventListener('error', () => {
+      if (!img.isConnected) return;
+      img.remove();
+      onTerminalFailure();
+    });
+  }
   return img;
 }
 
@@ -326,7 +334,9 @@ export function renderModalPopup(
       videoEl.addEventListener('error', () => {
         if (!videoEl.isConnected) return;
         if (popup.image?.url) {
-          const fallbackEl = createStillImageElement(doc, popup.image);
+          const fallbackEl = createStillImageElement(doc, popup.image, () => {
+            applyForeground(popup.theme.text, false);
+          });
           attachTap(fallbackEl);
           videoEl.replaceWith(fallbackEl);
         } else {
@@ -338,7 +348,9 @@ export function renderModalPopup(
 
       modal.appendChild(videoEl);
     } else if (popup.image?.url) {
-      const imgEl = createStillImageElement(doc, popup.image);
+      const imgEl = createStillImageElement(doc, popup.image, () => {
+        applyForeground(popup.theme.text, false);
+      });
       attachTap(imgEl);
       modal.appendChild(imgEl);
     }

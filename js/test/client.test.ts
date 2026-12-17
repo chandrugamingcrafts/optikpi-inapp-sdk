@@ -440,6 +440,88 @@ describe('PopupClient & fetch lifecycle', () => {
     sdk.logout();
   });
 
+  it('cancels a scheduled event flush when a fetch auth failure pauses the session', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    let nowMs = 1_000_000;
+    let phase: 'ok' | 'hang' = 'ok';
+    let resolveHang!: (value: Response) => void;
+    const hang = new Promise<Response>((resolve) => {
+      resolveHang = resolve;
+    });
+    const posts: unknown[] = [];
+
+    const fetchMock = vi.fn<typeof globalThis.fetch>().mockImplementation((url, init) => {
+      const urlStr = String(url);
+      if (urlStr.endsWith('/v1/inapp/popups')) {
+        if (phase === 'ok') {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                popups: [
+                  {
+                    id: 'pop_pause',
+                    trackingId: 'trk_pause',
+                    createdAt: '2026-10-29T10:00:00Z',
+                    content: {
+                      version: 1,
+                      layout: 'modal',
+                      size: 'md',
+                      title: 'Pause',
+                      close: { show: true, position: 'topRight', tapOutsideToClose: true },
+                      buttons: []
+                    }
+                  }
+                ],
+                nextCheckAfterSec: 30
+              }),
+              { status: 200 }
+            )
+          );
+        }
+        return hang;
+      }
+      posts.push(init?.body);
+      return Promise.resolve(new Response(null, { status: 204 }));
+    });
+
+    const sdk = new OptikpiInAppController({
+      storage: createMemoryStorage(),
+      now: () => nowMs
+    });
+    await sdk.init({
+      apiKey: 'key',
+      playerToken: makeToken('p1', 'w1'),
+      baseUrl: 'https://dev.optikpi.com/apigw',
+      fetch: fetchMock
+    });
+
+    document
+      .querySelector('[data-optikpi-inapp-host]')!
+      .shadowRoot!.querySelector<HTMLButtonElement>('[data-testid="optikpi-close"]')!
+      .click();
+
+    // Dismiss scheduled a ~2s flush. A due GET then returns 403 before the timer fires.
+    phase = 'hang';
+    nowMs += 60_000;
+    Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+    await Promise.resolve();
+
+    resolveHang(new Response('', { status: 403 }));
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const postsAfterPause = posts.length;
+    await vi.advanceTimersByTimeAsync(2500);
+    // Debounced flush must not POST with the refused token after auth pause.
+    expect(posts.length).toBe(postsAfterPause);
+
+    sdk.logout();
+    vi.useRealTimers();
+  });
+
   it('does not mark shown or send impression while the document is hidden', async () => {
     const storage = createMemoryStorage();
     Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });

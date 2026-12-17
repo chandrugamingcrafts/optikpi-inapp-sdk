@@ -126,8 +126,7 @@ export class OptikpiInAppController {
 
     const claims = readPlayerTokenClaims(playerToken);
     if (!claims) {
-      logWarn('could not read sub/wid from playerToken; pausing fetch');
-      this.authPaused = true;
+      this.pauseAuthentication('could not read sub/wid from playerToken; pausing fetch');
       return;
     }
 
@@ -246,8 +245,9 @@ export class OptikpiInAppController {
       if (error instanceof PopupHttpError && error.isAuthFailure) {
         // Ignore auth failures from obsolete in-flight requests after token/context replacement.
         if (this.context === currentContext) {
-          this.authPaused = true;
-          logWarn(`fetch refused with ${error.status}; pausing until new playerToken`);
+          this.pauseAuthentication(
+            `fetch refused with ${error.status}; pausing until new playerToken`
+          );
         }
         return;
       }
@@ -363,23 +363,42 @@ export class OptikpiInAppController {
     this.presentPopup(pending.popup, flushContext);
   }
 
+  private pauseAuthentication(message?: string): void {
+    this.authPaused = true;
+    // A dismiss/click may have already scheduled a debounced POST with the refused token.
+    this.eventQueue.cancelScheduledFlush();
+    if (message) {
+      logWarn(message);
+    }
+  }
+
   private trackEvent(event: PopupEvent, ownerContext: RequestContext): void {
-    const enqueued = this.eventQueue.enqueue(event, {
-      workspaceId: ownerContext.workspaceId,
-      playerId: ownerContext.playerId
-    });
-    if (!enqueued || !this.client || this.authPaused) return;
+    try {
+      const enqueued = this.eventQueue.enqueue(event, {
+        workspaceId: ownerContext.workspaceId,
+        playerId: ownerContext.playerId
+      });
+      if (!enqueued || !this.client || this.authPaused) return;
 
-    // Keep the event's original owner, but authenticate with the active session
-    // for that owner so a mid-popup token refresh does not flush with a stale token.
-    const flushContext = this.activeContextForOwner(ownerContext);
-    if (!flushContext) return;
+      // Keep the event's original owner, but authenticate with the active session
+      // for that owner so a mid-popup token refresh does not flush with a stale token.
+      const flushContext = this.activeContextForOwner(ownerContext);
+      if (!flushContext) return;
 
-    this.eventQueue.scheduleFlush(this.client, flushContext, () => {
-      if (this.context === flushContext) {
-        this.authPaused = true;
-      }
-    });
+      this.eventQueue.scheduleFlush(
+        this.client,
+        flushContext,
+        () => {
+          if (this.context === flushContext) {
+            this.pauseAuthentication();
+          }
+        },
+        () => !this.authPaused && this.context === flushContext
+      );
+    } catch (error) {
+      // Tracking/persistence failures must not abort URL or custom CTA actions.
+      logDebug('trackEvent failed', error);
+    }
   }
 
   private activeContextForOwner(owner: {
@@ -404,8 +423,9 @@ export class OptikpiInAppController {
     } catch (error) {
       if (error instanceof PopupHttpError && error.isAuthFailure) {
         if (this.context === currentContext) {
-          this.authPaused = true;
-          logWarn(`event ingest refused with ${error.status}; pausing until new playerToken`);
+          this.pauseAuthentication(
+            `event ingest refused with ${error.status}; pausing until new playerToken`
+          );
         }
       }
     }

@@ -65,25 +65,36 @@ const MUTATION_LOCK_ATTEMPTS = 40;
 /**
  * Best-effort exclusive section for localStorage read-modify-write across tabs.
  * Prefer Web Locks when available (async path); sync callers use a short mutex.
+ * Lock I/O failures (quota / SecurityError) fall through to an unlocked mutation so
+ * tracking never aborts CTA handlers that call enqueue/markShown.
  */
 function withSyncStorageLock<T>(storage: StorageAdapter, fn: () => T): T {
   const token = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
   for (let attempt = 0; attempt < MUTATION_LOCK_ATTEMPTS; attempt++) {
-    const existing = storage.getItem(MUTATION_LOCK_KEY);
-    if (existing) {
-      const lockedAt = Number(String(existing).split('-', 1)[0]);
-      if (Number.isFinite(lockedAt) && Date.now() - lockedAt < MUTATION_LOCK_TTL_MS) {
-        continue;
-      }
-    }
-    storage.setItem(MUTATION_LOCK_KEY, token);
-    if (storage.getItem(MUTATION_LOCK_KEY) !== token) continue;
     try {
-      return fn();
-    } finally {
-      if (storage.getItem(MUTATION_LOCK_KEY) === token) {
-        storage.removeItem(MUTATION_LOCK_KEY);
+      const existing = storage.getItem(MUTATION_LOCK_KEY);
+      if (existing) {
+        const lockedAt = Number(String(existing).split('-', 1)[0]);
+        if (Number.isFinite(lockedAt) && Date.now() - lockedAt < MUTATION_LOCK_TTL_MS) {
+          continue;
+        }
       }
+      storage.setItem(MUTATION_LOCK_KEY, token);
+      if (storage.getItem(MUTATION_LOCK_KEY) !== token) continue;
+      try {
+        return fn();
+      } finally {
+        try {
+          if (storage.getItem(MUTATION_LOCK_KEY) === token) {
+            storage.removeItem(MUTATION_LOCK_KEY);
+          }
+        } catch {
+          // Unlock best-effort; persistence helpers already tolerate write failures.
+        }
+      }
+    } catch {
+      // Mutex unavailable — continue without exclusive locking.
+      break;
     }
   }
   return fn();
@@ -152,16 +163,20 @@ export class ShownStore {
   }
 
   markShown(id: string): void {
-    withSyncStorageLock(this.storage, () => {
-      const set = this.loadFresh();
-      if (set.has(id)) return;
-      set.add(id);
-      const list = Array.from(set);
-      const trimmed =
-        list.length > ShownStore.MAX_IDS ? list.slice(list.length - ShownStore.MAX_IDS) : list;
-      this.cache = new Set(trimmed);
-      writeJsonArray(this.storage, ShownStore.STORAGE_KEY, trimmed);
-    });
+    try {
+      withSyncStorageLock(this.storage, () => {
+        const set = this.loadFresh();
+        if (set.has(id)) return;
+        set.add(id);
+        const list = Array.from(set);
+        const trimmed =
+          list.length > ShownStore.MAX_IDS ? list.slice(list.length - ShownStore.MAX_IDS) : list;
+        this.cache = new Set(trimmed);
+        writeJsonArray(this.storage, ShownStore.STORAGE_KEY, trimmed);
+      });
+    } catch {
+      // Persistence must not throw into popup interaction handlers.
+    }
   }
 
   clearCache(): void {
@@ -286,40 +301,48 @@ export class EventQueue {
       event
     };
 
-    return withSyncStorageLock(this.storage, () => {
-      // Retry-merge: if another tab overwrote between our write and verify, fold again.
-      for (let attempt = 0; attempt < 16; attempt++) {
-        const tracked = this.readTracked();
-        if (tracked.includes(dedupeKey)) {
-          return false;
-        }
+    try {
+      return withSyncStorageLock(this.storage, () => {
+        // Retry-merge: if another tab overwrote between our write and verify, fold again.
+        for (let attempt = 0; attempt < 16; attempt++) {
+          const tracked = this.readTracked();
+          if (tracked.includes(dedupeKey)) {
+            return false;
+          }
 
-        const queue = this.readQueue();
-        if (queue.some((item) => item.id === record.id)) {
-          return true;
-        }
+          const queue = this.readQueue();
+          if (queue.some((item) => item.id === record.id)) {
+            return true;
+          }
 
-        this.writeQueue([...queue, record]);
-        this.writeTracked([...tracked, dedupeKey]);
+          this.writeQueue([...queue, record]);
+          this.writeTracked([...tracked, dedupeKey]);
 
-        if (this.readQueue().some((item) => item.id === record.id)) {
-          logDebug(`queued ${event.type} ${event.trackingId}`);
-          return true;
+          if (this.readQueue().some((item) => item.id === record.id)) {
+            logDebug(`queued ${event.type} ${event.trackingId}`);
+            return true;
+          }
         }
-      }
-      logDebug(`enqueue lost race for ${event.type} ${event.trackingId}`);
+        logDebug(`enqueue lost race for ${event.type} ${event.trackingId}`);
+        return false;
+      });
+    } catch {
+      // Persistence must not throw into popup click/dismiss handlers.
       return false;
-    });
+    }
   }
 
   scheduleFlush(
     client: PopupClient,
     context: RequestContext,
-    onAuthFailure?: () => void
+    onAuthFailure?: () => void,
+    isEligible?: () => boolean
   ): void {
     this.cancelScheduledFlush();
     this.debounceTimer = setTimeout(() => {
       this.debounceTimer = null;
+      // Honors authPaused / logout that happened after the debounce was scheduled.
+      if (isEligible && !isEligible()) return;
       void this.flush(client, context).catch((error: unknown) => {
         if (error instanceof PopupHttpError && error.isAuthFailure) {
           onAuthFailure?.();
