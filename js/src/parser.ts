@@ -460,7 +460,9 @@ export function parsePopupContent(input: unknown): PopupContent | null {
     rawWebSize && POPUP_SIZES.has(rawWebSize) ? (rawWebSize as PopupSize) : undefined;
 
   const webContentLevel: WebContentLevel | undefined =
-    json.webContentLevel === 1 || json.webContentLevel === 2 ? json.webContentLevel : undefined;
+    json.webContentLevel === 1 || json.webContentLevel === 2 || json.webContentLevel === 3
+      ? json.webContentLevel
+      : undefined;
 
   const webImage = parseWebImage(json.webImage);
 
@@ -575,12 +577,15 @@ export function resolveWebSize(content: Pick<PopupContent, 'webSize' | 'size'>):
 }
 
 /**
- * Web content placement: `1` = top, `2` = bottom (default `2`).
+ * Web content placement: `1` = top, `2` = center, `3` = bottom (default).
  */
 export function resolveWebContentLevel(
   content: Pick<PopupContent, 'webContentLevel'>
 ): WebContentLevel {
-  return content.webContentLevel === 1 ? 1 : 2;
+  if (content.webContentLevel === 1 || content.webContentLevel === 2) {
+    return content.webContentLevel;
+  }
+  return 3;
 }
 
 /**

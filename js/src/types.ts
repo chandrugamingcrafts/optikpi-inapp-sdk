@@ -16,7 +16,8 @@ export type PopupFullscreenBackground = 'image' | 'color';
 
 export type PopupContentLevel = 1 | 2 | 3 | 4;
 
-export type WebContentLevel = 1 | 2;
+/** Web modal content placement: 1 = Top, 2 = Center, 3 = Bottom. */
+export type WebContentLevel = 1 | 2 | 3;
 
 export const WEB_POPUP_LAYOUTS: readonly ['modal'] = ['modal'];
 

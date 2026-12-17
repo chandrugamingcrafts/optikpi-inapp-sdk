@@ -142,6 +142,34 @@ describe('Modal renderer (Shadow DOM)', () => {
     handle.destroy();
   });
 
+  it('places content in the center when webContentLevel is 2', () => {
+    const content = parsePopupContent({
+      version: 1,
+      layout: 'modal',
+      size: 'md',
+      title: 'Centered',
+      close: { show: true, position: 'topRight', tapOutsideToClose: false },
+      webContentLevel: 2,
+      buttons: []
+    })!;
+    const resolved = resolveWebPopup(content);
+    expect(resolved.contentLevel).toBe(2);
+
+    const handle = renderModalPopup(resolved, {
+      onButtonClick: vi.fn(),
+      onImageTap: vi.fn(),
+      onDismiss: vi.fn()
+    });
+
+    const contentEl = handle.shadowRoot.querySelector<HTMLElement>('[data-testid="optikpi-content"]');
+    expect(contentEl?.style.justifyContent).toBe('center');
+    expect(handle.shadowRoot.querySelector('[data-testid="optikpi-modal"]')?.getAttribute('data-content-level')).toBe(
+      '2'
+    );
+
+    handle.destroy();
+  });
+
   it('invokes onAction for custom actions and opens URL on image webTapAction', () => {
     const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null);
     const onAction = vi.fn();
