@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PopupClient, PopupHttpError } from '../src/client';
-import { EventQueue, type StorageAdapter } from '../src/storage';
+import { EventQueue, ShownStore, type StorageAdapter } from '../src/storage';
 import type { PopupEvent, RequestContext } from '../src/types';
 
 function createMemoryStorage(): StorageAdapter {
@@ -182,6 +182,66 @@ describe('EventQueue', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps both events when two queues enqueue into shared storage', () => {
+    const shared = createMemoryStorage();
+    const queueA = new EventQueue({ storage: shared });
+    const queueB = new EventQueue({ storage: shared });
+
+    expect(
+      queueA.enqueue(
+        { trackingId: 'trk_a', type: 'impression', at: '2026-10-28T09:20:01.000Z' },
+        ctxPlayer1
+      )
+    ).toBe(true);
+    expect(
+      queueB.enqueue(
+        { trackingId: 'trk_b', type: 'click', at: '2026-10-28T09:20:02.000Z', buttonIndex: 0 },
+        ctxPlayer1
+      )
+    ).toBe(true);
+
+    expect(queueA.size).toBe(2);
+    const stored = JSON.parse(shared.getItem(EventQueue.QUEUE_KEY)!) as Array<{
+      event: PopupEvent;
+    }>;
+    expect(stored.map((item) => item.event.trackingId).sort()).toEqual(['trk_a', 'trk_b']);
+  });
+
+  it('does not drop a concurrent enqueue while removing a flushed batch', async () => {
+    const shared = createMemoryStorage();
+    const queue = new EventQueue({ storage: shared });
+    const concurrent = new EventQueue({ storage: shared });
+
+    queue.enqueue(
+      { trackingId: 'trk_flush', type: 'impression', at: '2026-10-28T09:20:01.000Z' },
+      ctxPlayer1
+    );
+
+    let resolveSend!: (value: Response) => void;
+    const sendGate = new Promise<Response>((resolve) => {
+      resolveSend = resolve;
+    });
+    const fetchMock = vi.fn<typeof globalThis.fetch>().mockImplementation(() => sendGate);
+    const client = new PopupClient(fetchMock);
+
+    const flushPromise = queue.flush(client, ctxPlayer1);
+    await Promise.resolve();
+
+    concurrent.enqueue(
+      { trackingId: 'trk_alive', type: 'click', at: '2026-10-28T09:20:02.000Z', buttonIndex: 0 },
+      ctxPlayer1
+    );
+
+    resolveSend(new Response(null, { status: 204 }));
+    await flushPromise;
+
+    expect(queue.size).toBe(1);
+    const remaining = JSON.parse(shared.getItem(EventQueue.QUEUE_KEY)!) as Array<{
+      event: PopupEvent;
+    }>;
+    expect(remaining.map((item) => item.event.trackingId)).toEqual(['trk_alive']);
+  });
+
   it('retries with a pending flush that replaces the player token', async () => {
     const storage = createMemoryStorage();
     const queue = new EventQueue({ storage });
@@ -209,5 +269,45 @@ describe('EventQueue', () => {
     await expect(overlapFlush).resolves.toBeUndefined();
     expect(queue.size).toBe(0);
     expect(tokens).toEqual(['tok1', 'tok1-refreshed']);
+  });
+});
+
+describe('ShownStore cross-tab sync', () => {
+  it('sees IDs written by another store instance on the same storage', () => {
+    const shared = createMemoryStorage();
+    const tabA = new ShownStore(shared);
+    const tabB = new ShownStore(shared);
+
+    tabA.markShown('pop_a');
+    expect(tabB.has('pop_a')).toBe(true);
+
+    // Simulate another tab writing storage directly (stale in-memory cache must not win).
+    shared.setItem(ShownStore.STORAGE_KEY, JSON.stringify(['pop_a', 'pop_b']));
+    expect(tabA.has('pop_b')).toBe(true);
+
+    tabA.markShown('pop_c');
+    const stored = JSON.parse(shared.getItem(ShownStore.STORAGE_KEY)!) as string[];
+    expect(stored).toEqual(expect.arrayContaining(['pop_a', 'pop_b', 'pop_c']));
+    expect(stored).not.toEqual(['pop_c']);
+
+    tabA.dispose();
+    tabB.dispose();
+  });
+
+  it('invalidates cache when a storage event reports shown-key changes', () => {
+    const shared = createMemoryStorage();
+    const store = new ShownStore(shared);
+    expect(store.has('warm')).toBe(false);
+
+    shared.setItem(ShownStore.STORAGE_KEY, JSON.stringify(['from_other_tab']));
+    globalThis.dispatchEvent(
+      new StorageEvent('storage', {
+        key: ShownStore.STORAGE_KEY,
+        newValue: JSON.stringify(['from_other_tab'])
+      })
+    );
+
+    expect(store.has('from_other_tab')).toBe(true);
+    store.dispose();
   });
 });

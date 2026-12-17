@@ -58,42 +58,119 @@ function writeJsonArray(storage: StorageAdapter, key: string, items: unknown[]):
   }
 }
 
+const MUTATION_LOCK_KEY = 'optikpi_inapp.lock';
+const MUTATION_LOCK_TTL_MS = 2000;
+const MUTATION_LOCK_ATTEMPTS = 40;
+
+/**
+ * Best-effort exclusive section for localStorage read-modify-write across tabs.
+ * Prefer Web Locks when available (async path); sync callers use a short mutex.
+ */
+function withSyncStorageLock<T>(storage: StorageAdapter, fn: () => T): T {
+  const token = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+  for (let attempt = 0; attempt < MUTATION_LOCK_ATTEMPTS; attempt++) {
+    const existing = storage.getItem(MUTATION_LOCK_KEY);
+    if (existing) {
+      const lockedAt = Number(String(existing).split('-', 1)[0]);
+      if (Number.isFinite(lockedAt) && Date.now() - lockedAt < MUTATION_LOCK_TTL_MS) {
+        continue;
+      }
+    }
+    storage.setItem(MUTATION_LOCK_KEY, token);
+    if (storage.getItem(MUTATION_LOCK_KEY) !== token) continue;
+    try {
+      return fn();
+    } finally {
+      if (storage.getItem(MUTATION_LOCK_KEY) === token) {
+        storage.removeItem(MUTATION_LOCK_KEY);
+      }
+    }
+  }
+  return fn();
+}
+
+async function withAsyncStorageLock<T>(storage: StorageAdapter, fn: () => T | Promise<T>): Promise<T> {
+  const locks = globalThis.navigator?.locks;
+  if (locks && typeof locks.request === 'function') {
+    return locks.request('optikpi_inapp.storage', () => Promise.resolve(fn()));
+  }
+  return withSyncStorageLock(storage, () => fn() as T);
+}
+
+function subscribeStorageKey(
+  key: string,
+  onChange: () => void
+): () => void {
+  if (typeof globalThis.addEventListener !== 'function') {
+    return () => undefined;
+  }
+  const handler = (event: Event) => {
+    const storageEvent = event as StorageEvent;
+    if (storageEvent.key === key || storageEvent.key === null) {
+      onChange();
+    }
+  };
+  globalThis.addEventListener('storage', handler);
+  return () => globalThis.removeEventListener('storage', handler);
+}
+
 export class ShownStore {
   static readonly STORAGE_KEY = 'optikpi_inapp.shown';
   static readonly MAX_IDS = 500;
 
   private readonly storage: StorageAdapter;
   private cache: Set<string> | null = null;
+  private readonly unsubscribeStorage: () => void;
 
   constructor(storage?: StorageAdapter) {
     this.storage = createSafeStorage(storage);
+    this.unsubscribeStorage = subscribeStorageKey(ShownStore.STORAGE_KEY, () => {
+      this.cache = null;
+    });
+  }
+
+  private readIds(): string[] {
+    const raw = readJsonArray<unknown>(this.storage, ShownStore.STORAGE_KEY);
+    return raw.filter((item): item is string => typeof item === 'string' && item.length > 0);
   }
 
   private load(): Set<string> {
     if (this.cache) return this.cache;
-    const raw = readJsonArray<unknown>(this.storage, ShownStore.STORAGE_KEY);
-    const ids = raw.filter((item): item is string => typeof item === 'string' && item.length > 0);
-    this.cache = new Set(ids);
+    this.cache = new Set(this.readIds());
+    return this.cache;
+  }
+
+  /** Always merge the latest shared IDs before selection/persistence. */
+  private loadFresh(): Set<string> {
+    this.cache = new Set(this.readIds());
     return this.cache;
   }
 
   has(id: string): boolean {
-    return this.load().has(id);
+    // Reload so another tab's markShown() is visible before we select a popup.
+    return this.loadFresh().has(id);
   }
 
   markShown(id: string): void {
-    const set = this.load();
-    if (set.has(id)) return;
-    set.add(id);
-    const list = Array.from(set);
-    const trimmed =
-      list.length > ShownStore.MAX_IDS ? list.slice(list.length - ShownStore.MAX_IDS) : list;
-    this.cache = new Set(trimmed);
-    writeJsonArray(this.storage, ShownStore.STORAGE_KEY, trimmed);
+    withSyncStorageLock(this.storage, () => {
+      const set = this.loadFresh();
+      if (set.has(id)) return;
+      set.add(id);
+      const list = Array.from(set);
+      const trimmed =
+        list.length > ShownStore.MAX_IDS ? list.slice(list.length - ShownStore.MAX_IDS) : list;
+      this.cache = new Set(trimmed);
+      writeJsonArray(this.storage, ShownStore.STORAGE_KEY, trimmed);
+    });
   }
 
   clearCache(): void {
     this.cache = null;
+  }
+
+  /** Test helper: drop the storage listener. */
+  dispose(): void {
+    this.unsubscribeStorage();
   }
 }
 
@@ -194,31 +271,45 @@ export class EventQueue {
   /**
    * Enqueues an event if `(trackingId, type)` has not already been queued.
    * Returns true if enqueued, false if deduplicated.
+   * Serialized across tabs so concurrent writers merge instead of overwriting.
    */
   enqueue(
     event: PopupEvent,
     owner: { workspaceId: string; playerId: string }
   ): boolean {
     const dedupeKey = `${event.trackingId}:${event.type}`;
-    const tracked = this.readTracked();
-    if (tracked.includes(dedupeKey)) {
-      return false;
-    }
-
-    const queue = this.readQueue();
     this.seq += 1;
-    queue.push({
+    const record: QueuedRecord = {
       id: `${Date.now()}-${this.seq}-${Math.random().toString(36).slice(2, 8)}`,
       workspaceId: owner.workspaceId,
       playerId: owner.playerId,
       event
-    });
-    tracked.push(dedupeKey);
+    };
 
-    this.writeQueue(queue);
-    this.writeTracked(tracked);
-    logDebug(`queued ${event.type} ${event.trackingId}`);
-    return true;
+    return withSyncStorageLock(this.storage, () => {
+      // Retry-merge: if another tab overwrote between our write and verify, fold again.
+      for (let attempt = 0; attempt < 16; attempt++) {
+        const tracked = this.readTracked();
+        if (tracked.includes(dedupeKey)) {
+          return false;
+        }
+
+        const queue = this.readQueue();
+        if (queue.some((item) => item.id === record.id)) {
+          return true;
+        }
+
+        this.writeQueue([...queue, record]);
+        this.writeTracked([...tracked, dedupeKey]);
+
+        if (this.readQueue().some((item) => item.id === record.id)) {
+          logDebug(`queued ${event.type} ${event.trackingId}`);
+          return true;
+        }
+      }
+      logDebug(`enqueue lost race for ${event.type} ${event.trackingId}`);
+      return false;
+    });
   }
 
   scheduleFlush(
@@ -329,8 +420,15 @@ export class EventQueue {
       }
 
       const sentIds = new Set(batch.map((item) => item.id));
-      const remaining = this.readQueue().filter((item) => !sentIds.has(item.id));
-      this.writeQueue(remaining);
+      await withAsyncStorageLock(this.storage, () => {
+        for (let attempt = 0; attempt < 16; attempt++) {
+          const remaining = this.readQueue().filter((item) => !sentIds.has(item.id));
+          this.writeQueue(remaining);
+          if (!this.readQueue().some((item) => sentIds.has(item.id))) {
+            return;
+          }
+        }
+      });
     }
   }
 }

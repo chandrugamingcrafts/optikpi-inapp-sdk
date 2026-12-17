@@ -236,12 +236,36 @@ export function renderModalPopup(
   modal.setAttribute('data-size', popup.size);
   modal.setAttribute('data-content-level', String(popup.contentLevel));
 
-  const foregroundColor = popup.showMedia ? '#FFFFFF' : popup.theme.text;
+  let foregroundColor = popup.showMedia ? '#FFFFFF' : popup.theme.text;
   modal.style.background = popup.theme.background;
   modal.style.color = foregroundColor;
   modal.style.width = `${MODAL_WIDTH_PX[popup.size]}px`;
-  modal.style.minHeight = `${MODAL_MIN_HEIGHT_PX[popup.size]}px`;
+  // Never let min-height beat the responsive max-height (calc(100vh - 32px)).
+  const viewportHeight = doc.defaultView?.innerHeight;
+  const viewportCapPx =
+    typeof viewportHeight === 'number' && viewportHeight > 0
+      ? Math.max(0, viewportHeight - 32)
+      : Number.POSITIVE_INFINITY;
+  const minHeightPx = Math.min(MODAL_MIN_HEIGHT_PX[popup.size], viewportCapPx);
+  modal.style.minHeight = `${minHeightPx}px`;
   modal.style.borderRadius = `${popup.theme.radius}px`;
+
+  const secondaryButtons: HTMLButtonElement[] = [];
+  let closeBtn: HTMLButtonElement | null = null;
+
+  const applyForeground = (color: string, mediaPresent: boolean) => {
+    foregroundColor = color;
+    modal.style.color = color;
+    for (const btn of secondaryButtons) {
+      btn.style.color = color;
+      btn.style.border = `1px solid ${color}55`;
+    }
+    if (closeBtn) {
+      const darkSurface = mediaPresent || isDarkHex(popup.theme.background);
+      closeBtn.style.background = darkSurface ? 'rgba(0, 0, 0, 0.4)' : 'rgba(255, 255, 255, 0.85)';
+      closeBtn.style.color = darkSurface ? '#FFFFFF' : '#374151';
+    }
+  };
 
   let destroyed = false;
 
@@ -307,6 +331,8 @@ export function renderModalPopup(
           videoEl.replaceWith(fallbackEl);
         } else {
           videoEl.remove();
+          // Video-only with no fallback: restore theme text colors on the light background.
+          applyForeground(popup.theme.text, false);
         }
       });
 
@@ -330,7 +356,7 @@ export function renderModalPopup(
 
   // Close button
   if (popup.close.show) {
-    const closeBtn = doc.createElement('button');
+    closeBtn = doc.createElement('button');
     closeBtn.type = 'button';
     closeBtn.setAttribute('aria-label', 'Close');
     closeBtn.setAttribute('data-testid', 'optikpi-close');
@@ -394,6 +420,7 @@ export function renderModalPopup(
         btn.style.background = 'transparent';
         btn.style.color = foregroundColor;
         btn.style.border = `1px solid ${foregroundColor}55`;
+        secondaryButtons.push(btn);
       }
 
       btn.addEventListener('click', (event) => {

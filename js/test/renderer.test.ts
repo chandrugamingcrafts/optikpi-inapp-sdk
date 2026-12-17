@@ -195,6 +195,73 @@ describe('Modal renderer (Shadow DOM)', () => {
     sdk.logout();
   });
 
+  it('clamps modal minHeight to the available viewport', () => {
+    const content = parsePopupContent({
+      version: 1,
+      layout: 'modal',
+      size: 'lg',
+      title: 'Tall',
+      buttons: []
+    })!;
+    const resolved = resolveWebPopup(content);
+
+    const heightSpy = vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(320);
+    const handle = renderModalPopup(resolved, {
+      onButtonClick: vi.fn(),
+      onImageTap: vi.fn(),
+      onDismiss: vi.fn()
+    });
+
+    const modal = handle.shadowRoot.querySelector<HTMLElement>('[data-testid="optikpi-modal"]');
+    expect(modal?.style.minHeight).toBe('288px');
+
+    heightSpy.mockRestore();
+    handle.destroy();
+  });
+
+  it('restores theme text colors when video fails with no fallback image', () => {
+    const content = parsePopupContent({
+      version: 1,
+      layout: 'modal',
+      size: 'md',
+      title: 'Video only',
+      body: 'Readable after fallback',
+      theme: {
+        background: '#FFFFFF',
+        text: '#101828',
+        primary: '#7F56D9',
+        overlayOpacity: 0.5,
+        radius: 16
+      },
+      video: { url: 'https://cdn.example/broken.mp4', loop: true },
+      buttons: [
+        { label: 'Primary', style: 'primary', action: { type: 'dismiss' } },
+        { label: 'Secondary', style: 'secondary', action: { type: 'dismiss' } }
+      ]
+    })!;
+    const resolved = resolveWebPopup(content);
+    const handle = renderModalPopup(resolved, {
+      onButtonClick: vi.fn(),
+      onImageTap: vi.fn(),
+      onDismiss: vi.fn()
+    });
+
+    const modal = handle.shadowRoot.querySelector<HTMLElement>('[data-testid="optikpi-modal"]')!;
+    expect(modal.style.color).toBe('rgb(255, 255, 255)');
+
+    const video = handle.shadowRoot.querySelector<HTMLVideoElement>('[data-testid="optikpi-video"]')!;
+    video.dispatchEvent(new Event('error'));
+
+    expect(handle.shadowRoot.querySelector('[data-testid="optikpi-video"]')).toBeNull();
+    expect(modal.style.color).toBe('rgb(16, 24, 40)');
+    const secondary = handle.shadowRoot.querySelector<HTMLButtonElement>(
+      '[data-testid="optikpi-button-1"]'
+    )!;
+    expect(secondary.style.color).toBe('rgb(16, 24, 40)');
+
+    handle.destroy();
+  });
+
   it('omits poster attribute when video.posterUrl is absent and swaps to fallback image on error', () => {
     const content = parsePopupContent({
       version: 1,
