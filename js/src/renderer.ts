@@ -160,7 +160,7 @@ const SHADOW_STYLES = `
   position: relative;
   display: flex;
   flex-direction: column;
-  min-height: 0;
+  min-height: min(var(--optikpi-modal-target-min, 0px), calc(100vh - 32px));
   overflow: hidden;
   max-width: calc(100vw - 32px);
   max-height: calc(100vh - 32px);
@@ -324,14 +324,7 @@ export function renderModalPopup(
   modal.style.background = popup.theme.background;
   modal.style.color = foregroundColor;
   modal.style.width = `${MODAL_WIDTH_PX[popup.size]}px`;
-  // Never let min-height beat the responsive max-height (calc(100vh - 32px)).
-  const viewportHeight = doc.defaultView?.innerHeight;
-  const viewportCapPx =
-    typeof viewportHeight === 'number' && viewportHeight > 0
-      ? Math.max(0, viewportHeight - 32)
-      : Number.POSITIVE_INFINITY;
-  const minHeightPx = Math.min(MODAL_MIN_HEIGHT_PX[popup.size], viewportCapPx);
-  modal.style.minHeight = `${minHeightPx}px`;
+  modal.style.setProperty('--optikpi-modal-target-min', `${MODAL_MIN_HEIGHT_PX[popup.size]}px`);
   modal.style.borderRadius = `${popup.theme.radius}px`;
 
   const secondaryButtons: HTMLButtonElement[] = [];

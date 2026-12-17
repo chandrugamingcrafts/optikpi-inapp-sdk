@@ -63,6 +63,14 @@ function writeJsonArray(storage: StorageAdapter, key: string, items: unknown[]):
 const MUTATION_LOCK_KEY = 'optikpi_inapp.lock';
 const MUTATION_LOCK_TTL_MS = 2000;
 const MUTATION_LOCK_ATTEMPTS = 40;
+const MUTATION_LOCK_RETRY_DELAY_MS = 50;
+
+export class StorageLockBusy extends Error {
+  constructor() {
+    super('storage mutex busy');
+    this.name = 'StorageLockBusy';
+  }
+}
 
 /**
  * Best-effort exclusive section for localStorage read-modify-write across tabs.
@@ -106,7 +114,10 @@ function withSyncStorageLock<T>(storage: StorageAdapter, fn: () => T, onBusy?: (
       return fn();
     }
   }
-  if (sawBusy && onBusy) return onBusy();
+  if (sawBusy) {
+    if (onBusy) return onBusy();
+    throw new StorageLockBusy();
+  }
   return fn();
 }
 
@@ -119,13 +130,24 @@ async function withAsyncStorageLock<T>(storage: StorageAdapter, fn: () => T | Pr
     return result as T;
   };
 
-  const execute = (): Promise<T> => Promise.resolve(withSyncStorageLock(storage, runWithSyncMutex));
+  const executeWithRetry = async (): Promise<T> => {
+    for (let attempt = 0; attempt < MUTATION_LOCK_ATTEMPTS; attempt++) {
+      try {
+        return withSyncStorageLock(storage, runWithSyncMutex);
+      } catch (error) {
+        if (!(error instanceof StorageLockBusy)) throw error;
+        if (attempt === MUTATION_LOCK_ATTEMPTS - 1) throw error;
+        await new Promise<void>((resolve) => setTimeout(resolve, MUTATION_LOCK_RETRY_DELAY_MS));
+      }
+    }
+    throw new StorageLockBusy();
+  };
 
   const locks = globalThis.navigator?.locks;
   if (locks && typeof locks.request === 'function') {
-    return locks.request('optikpi_inapp.storage', execute);
+    return locks.request('optikpi_inapp.storage', executeWithRetry);
   }
-  return execute();
+  return executeWithRetry();
 }
 
 function subscribeStorageKey(
@@ -412,12 +434,18 @@ export class ShownStore {
   releaseShown(id: string): void {
     this.sessionClaims.delete(id);
     try {
-      withSyncStorageLock(this.storage, () => {
-        const entries = this.readPruneMaybePersist();
-        entries.delete(id);
-        this.cache = new Set(this.entryIds(entries));
-        this.writeEntries(entries);
-      });
+      withSyncStorageLock(
+        this.storage,
+        () => {
+          const entries = this.readPruneMaybePersist();
+          entries.delete(id);
+          this.cache = new Set(this.entryIds(entries));
+          this.writeEntries(entries);
+        },
+        () => {
+          this.cache = null;
+        }
+      );
     } catch {
       this.cache = null;
     }
@@ -496,6 +524,11 @@ export class EventQueue {
   private readonly maxTracked: number;
 
   private debounceTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly pendingEnqueueRetries = new Map<
+    string,
+    { event: PopupEvent; owner: { workspaceId: string; playerId: string } }
+  >();
+  private enqueueRetryTimer: ReturnType<typeof setTimeout> | null = null;
   private flushing: Promise<void> | null = null;
   private nextFlush: FlushRequest | null = null;
   private inflightSendAbort: AbortController | null = null;
@@ -571,40 +604,79 @@ export class EventQueue {
     };
 
     try {
-      return withSyncStorageLock(this.storage, () => {
-        // Retry-merge: if another tab overwrote between our write and verify, fold again.
-        for (let attempt = 0; attempt < 16; attempt++) {
-          const tracked = this.readTracked();
-          if (tracked.includes(dedupeKey)) {
-            return false;
-          }
+      return withSyncStorageLock(
+        this.storage,
+        () => {
+          // Retry-merge: if another tab overwrote between our write and verify, fold again.
+          for (let attempt = 0; attempt < 16; attempt++) {
+            const tracked = this.readTracked();
+            if (tracked.includes(dedupeKey)) {
+              return false;
+            }
 
-          const queue = this.readQueue();
-          if (queue.some((item) => item.id === record.id)) {
+            const queue = this.readQueue();
+            if (queue.some((item) => item.id === record.id)) {
+              return true;
+            }
+
+            if (!this.writeQueue([...queue, record])) {
+              // Leave the dedupe key unset so a later enqueue can retry after storage recovers.
+              logDebug(`enqueue could not persist ${event.type} ${event.trackingId}`);
+              return false;
+            }
+
+            if (!this.readQueue().some((item) => item.id === record.id)) {
+              continue;
+            }
+
+            this.writeTracked([...tracked, dedupeKey]);
+            logDebug(`queued ${event.type} ${event.trackingId}`);
             return true;
           }
-
-          if (!this.writeQueue([...queue, record])) {
-            // Leave the dedupe key unset so a later enqueue can retry after storage recovers.
-            logDebug(`enqueue could not persist ${event.type} ${event.trackingId}`);
-            return false;
-          }
-
-          if (!this.readQueue().some((item) => item.id === record.id)) {
-            continue;
-          }
-
-          this.writeTracked([...tracked, dedupeKey]);
-          logDebug(`queued ${event.type} ${event.trackingId}`);
-          return true;
+          logDebug(`enqueue lost race for ${event.type} ${event.trackingId}`);
+          return false;
+        },
+        () => {
+          this.scheduleEnqueueRetry(event, owner);
+          return false;
         }
-        logDebug(`enqueue lost race for ${event.type} ${event.trackingId}`);
-        return false;
-      });
+      );
     } catch {
       // Persistence must not throw into popup click/dismiss handlers.
       return false;
     }
+  }
+
+  private enqueueRetryKey(
+    event: PopupEvent,
+    owner: { workspaceId: string; playerId: string }
+  ): string {
+    return JSON.stringify([
+      owner.workspaceId,
+      owner.playerId,
+      event.trackingId,
+      event.type,
+      event.buttonIndex ?? null
+    ]);
+  }
+
+  private scheduleEnqueueRetry(
+    event: PopupEvent,
+    owner: { workspaceId: string; playerId: string }
+  ): void {
+    const retryKey = this.enqueueRetryKey(event, owner);
+    if (!this.pendingEnqueueRetries.has(retryKey)) {
+      this.pendingEnqueueRetries.set(retryKey, { event, owner });
+    }
+    if (this.enqueueRetryTimer !== null) return;
+    this.enqueueRetryTimer = setTimeout(() => {
+      this.enqueueRetryTimer = null;
+      const pending = [...this.pendingEnqueueRetries.values()];
+      this.pendingEnqueueRetries.clear();
+      for (const item of pending) {
+        this.enqueue(item.event, item.owner);
+      }
+    }, MUTATION_LOCK_RETRY_DELAY_MS);
   }
 
   scheduleFlush(

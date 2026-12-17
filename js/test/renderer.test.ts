@@ -348,7 +348,9 @@ describe('Modal renderer (Shadow DOM)', () => {
     });
 
     const modal = handle.shadowRoot.querySelector<HTMLElement>('[data-testid="optikpi-modal"]');
-    expect(modal?.style.minHeight).toBe('288px');
+    expect(modal?.style.getPropertyValue('--optikpi-modal-target-min')).toBe('500px');
+    const styles = handle.shadowRoot.querySelector('style')!.textContent ?? '';
+    expect(styles).toContain('min-height: min(var(--optikpi-modal-target-min');
 
     heightSpy.mockRestore();
     handle.destroy();

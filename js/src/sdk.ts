@@ -48,8 +48,8 @@ export class OptikpiInAppController {
   private listenersAttached = false;
   private autoDismissTimer: ReturnType<typeof setTimeout> | null = null;
   private impressionFrameId: number | null = null;
-  /** Popup id with a claimed shown marker but no confirmed paint yet. */
-  private impressionPendingPopupId: string | null = null;
+  /** Popup awaiting the second paint frame before impression is recorded. */
+  private impressionPending: { popup: InAppPopup; context: RequestContext } | null = null;
 
   private static readonly CLAIM_RETRY_MS = 50;
   /** Covers the shared mutex TTL so a busy lock does not wait for the next fetch. */
@@ -237,8 +237,12 @@ export class OptikpiInAppController {
     setDebugEnabled(enabled);
   }
 
-  private closeActiveModal(): void {
-    this.cancelPendingImpression();
+  private closeActiveModal(options?: { fromUserInteraction?: boolean }): void {
+    if (options?.fromUserInteraction) {
+      this.confirmPendingImpressionIfNeeded();
+    } else {
+      this.cancelPendingImpression();
+    }
     this.cancelAutoDismiss();
     if (this.activeModal) {
       this.activeModal.destroy();
@@ -246,47 +250,76 @@ export class OptikpiInAppController {
     }
   }
 
-  private cancelPendingImpression(): void {
+  private cancelImpressionFrames(): void {
     if (this.impressionFrameId !== null) {
       this.cancelAnimationFrame(this.impressionFrameId);
       this.impressionFrameId = null;
     }
-    if (this.impressionPendingPopupId) {
-      this.shownStore.releaseShown(this.impressionPendingPopupId);
-      this.impressionPendingPopupId = null;
+  }
+
+  private cancelPendingImpression(): void {
+    this.cancelImpressionFrames();
+    if (this.impressionPending) {
+      this.shownStore.releaseShown(this.impressionPending.popup.id);
+      this.impressionPending = null;
     }
+  }
+
+  private confirmPendingImpressionIfNeeded(): void {
+    if (!this.impressionPending) {
+      this.cancelImpressionFrames();
+      return;
+    }
+    this.cancelImpressionFrames();
+    const pending = this.impressionPending;
+    this.impressionPending = null;
+
+    if (!this.activeModal || this.doc.visibilityState !== 'visible') {
+      this.shownStore.releaseShown(pending.popup.id);
+      return;
+    }
+
+    this.trackEvent(
+      {
+        trackingId: pending.popup.trackingId,
+        type: 'impression',
+        at: new Date(this.now()).toISOString()
+      },
+      pending.context
+    );
+    this.scheduleAutoDismiss(pending.popup, pending.context);
+  }
+
+  private recordImpressionAfterPaint(popup: InAppPopup, context: RequestContext): void {
+    this.trackEvent(
+      {
+        trackingId: popup.trackingId,
+        type: 'impression',
+        at: new Date(this.now()).toISOString()
+      },
+      context
+    );
+    this.scheduleAutoDismiss(popup, context);
   }
 
   private scheduleImpressionAfterPaint(popup: InAppPopup, context: RequestContext): void {
     this.cancelPendingImpression();
-    this.impressionPendingPopupId = popup.id;
+    this.impressionPending = { popup, context };
 
     this.impressionFrameId = this.requestAnimationFrame(() => {
       this.impressionFrameId = this.requestAnimationFrame(() => {
         this.impressionFrameId = null;
-        const pendingId = this.impressionPendingPopupId;
-        this.impressionPendingPopupId = null;
+        const pending = this.impressionPending;
+        this.impressionPending = null;
 
-        if (
-          !pendingId ||
-          !this.activeModal ||
-          this.doc.visibilityState !== 'visible'
-        ) {
-          if (pendingId) {
-            this.shownStore.releaseShown(pendingId);
+        if (!pending || !this.activeModal || this.doc.visibilityState !== 'visible') {
+          if (pending) {
+            this.shownStore.releaseShown(pending.popup.id);
           }
           return;
         }
 
-        this.trackEvent(
-          {
-            trackingId: popup.trackingId,
-            type: 'impression',
-            at: new Date(this.now()).toISOString()
-          },
-          context
-        );
-        this.scheduleAutoDismiss(popup, context);
+        this.recordImpressionAfterPaint(pending.popup, pending.context);
       });
     });
   }
@@ -426,7 +459,7 @@ export class OptikpiInAppController {
       resolved,
       {
         onButtonClick: (buttonIndex, action) => {
-          this.closeActiveModal();
+          this.closeActiveModal({ fromUserInteraction: true });
           this.trackEvent(
             {
               trackingId: popup.trackingId,
@@ -440,7 +473,7 @@ export class OptikpiInAppController {
           this.tryPresentPending();
         },
         onImageTap: (tapAction) => {
-          this.closeActiveModal();
+          this.closeActiveModal({ fromUserInteraction: true });
           this.trackEvent(
             {
               trackingId: popup.trackingId,
@@ -453,7 +486,7 @@ export class OptikpiInAppController {
           this.tryPresentPending();
         },
         onDismiss: () => {
-          this.closeActiveModal();
+          this.closeActiveModal({ fromUserInteraction: true });
           this.trackEvent(
             {
               trackingId: popup.trackingId,

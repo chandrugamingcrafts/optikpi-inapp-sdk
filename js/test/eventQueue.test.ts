@@ -786,6 +786,36 @@ describe('ShownStore cross-tab sync', () => {
     store.dispose();
   });
 
+  it('retries enqueue after the storage mutex is busy instead of writing unlocked', async () => {
+    vi.useFakeTimers();
+    const backing = createMemoryStorage();
+    let lockBusy = true;
+    const lockHeldAt = Date.now();
+    const storage: StorageAdapter = {
+      getItem: (k) => {
+        if (k === 'optikpi_inapp.lock' && lockBusy) return `${lockHeldAt}-busy`;
+        return backing.getItem(k);
+      },
+      setItem: (k, v) => backing.setItem(k, v),
+      removeItem: (k) => backing.removeItem(k)
+    };
+    const queue = new EventQueue({ storage });
+    const click: PopupEvent = {
+      trackingId: 'trk_busy',
+      type: 'click',
+      at: '2026-10-28T09:20:02.000Z',
+      buttonIndex: 0
+    };
+
+    expect(queue.enqueue(click, ctxPlayer1)).toBe(false);
+    expect(queue.size).toBe(0);
+
+    lockBusy = false;
+    await vi.advanceTimersByTimeAsync(50);
+    expect(queue.size).toBe(1);
+    vi.useRealTimers();
+  });
+
   it('reports contention when the shared mutex is busy and does not store the id', () => {
     const data = new Map<string, string>();
     const storage: StorageAdapter = {

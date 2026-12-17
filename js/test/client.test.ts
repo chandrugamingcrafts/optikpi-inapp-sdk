@@ -35,7 +35,7 @@ async function flushPaintFrames(): Promise<void> {
 function createSyncDoubleRaf(): {
   requestAnimationFrame: (callback: FrameRequestCallback) => number;
   cancelAnimationFrame: (handle: number) => void;
-  flushFrames: () => void;
+  flushFrames: (frames?: number) => void;
 } {
   let nextId = 0;
   const pending = new Map<number, FrameRequestCallback>();
@@ -48,8 +48,8 @@ function createSyncDoubleRaf(): {
     cancelAnimationFrame: (id) => {
       pending.delete(id);
     },
-    flushFrames: () => {
-      for (let round = 0; round < 2; round += 1) {
+    flushFrames: (frames = 2) => {
+      for (let round = 0; round < frames; round += 1) {
         const callbacks = [...pending.values()];
         pending.clear();
         for (const cb of callbacks) cb(0);
@@ -785,6 +785,60 @@ describe('PopupClient & fetch lifecycle', () => {
     expect(popupFetches).toBe(2);
     void refresh;
 
+    sdk.logout();
+  });
+
+  it('confirms impression and keeps the shown claim when the player acts before the second paint frame', async () => {
+    const storage = createMemoryStorage();
+    const paintFrames = createSyncDoubleRaf();
+    const fetchMock = vi.fn<typeof globalThis.fetch>().mockImplementation(async (url) => {
+      if (String(url).endsWith('/v1/inapp/popups')) {
+        return new Response(
+          JSON.stringify({
+            popups: [
+              {
+                id: 'pop_early',
+                trackingId: 'trk_early',
+                createdAt: '2026-10-29T10:00:00Z',
+                content: {
+                  version: 1,
+                  layout: 'modal',
+                  size: 'md',
+                  title: 'Early tap',
+                  buttons: [{ label: 'Go', style: 'primary', action: { type: 'dismiss' } }]
+                }
+              }
+            ],
+            nextCheckAfterSec: 60
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(null, { status: 204 });
+    });
+
+    const sdk = new OptikpiInAppController({
+      storage,
+      requestAnimationFrame: paintFrames.requestAnimationFrame,
+      cancelAnimationFrame: paintFrames.cancelAnimationFrame
+    });
+    await sdk.init({
+      apiKey: 'key',
+      playerToken: makeToken('p1', 'w1'),
+      baseUrl: 'https://dev.optikpi.com/apigw',
+      fetch: fetchMock
+    });
+
+    paintFrames.flushFrames(1);
+    document
+      .querySelector('[data-optikpi-inapp-host]')!
+      .shadowRoot!.querySelector<HTMLButtonElement>('[data-testid="optikpi-button-0"]')!
+      .click();
+
+    expect(storage.getItem('optikpi_inapp.shown') ?? '').toContain('pop_early');
+    expect(storage.getItem('optikpi_inapp.tracked') ?? '').toContain('trk_early:impression');
+    paintFrames.flushFrames(1);
+    expect((storage.getItem('optikpi_inapp.tracked') ?? '').match(/trk_early:impression/g)?.length).toBe(1);
     sdk.logout();
   });
 
