@@ -315,6 +315,77 @@ describe('PopupClient & fetch lifecycle', () => {
     sdk.logout();
   });
 
+  it('does not block popup delivery on a stalled event ingest during init', async () => {
+    const storage = createMemoryStorage();
+    storage.setItem(
+      'optikpi_inapp.events',
+      JSON.stringify([
+        {
+          id: 'q1',
+          workspaceId: 'w1',
+          playerId: 'p1',
+          event: { type: 'dismiss', trackingId: 'trk_old', at: '2026-10-28T09:00:00.000Z' }
+        }
+      ])
+    );
+
+    let resolveIngest!: (value: Response) => void;
+
+    const fetchMock = vi.fn<typeof globalThis.fetch>().mockImplementation((url) => {
+      const urlStr = String(url);
+      if (urlStr.endsWith('/ingest/popup')) {
+        return new Promise<Response>((resolve) => {
+          resolveIngest = resolve;
+        });
+      }
+      if (urlStr.endsWith('/v1/inapp/popups')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              popups: [
+                {
+                  id: 'pop_fast',
+                  trackingId: 'trk_fast',
+                  createdAt: '2026-10-29T10:00:00Z',
+                  content: {
+                    version: 1,
+                    layout: 'modal',
+                    size: 'md',
+                    title: 'Delivered before ingest',
+                    buttons: [{ label: 'Ok', style: 'primary', action: { type: 'dismiss' } }]
+                  }
+                }
+              ],
+              nextCheckAfterSec: 60
+            }),
+            { status: 200 }
+          )
+        );
+      }
+      return Promise.resolve(new Response(null, { status: 204 }));
+    });
+
+    const sdk = new OptikpiInAppController({ storage });
+    const initPromise = sdk.init({
+      apiKey: 'key',
+      playerToken: makeToken('p1', 'w1'),
+      baseUrl: 'https://dev.optikpi.com/apigw',
+      fetch: fetchMock
+    });
+
+    await vi.waitFor(() => {
+      expect(document.querySelector('[data-optikpi-inapp-host]')).not.toBeNull();
+    });
+    await initPromise;
+
+    expect(fetchMock.mock.calls.some(([u]) => String(u).endsWith('/v1/inapp/popups'))).toBe(true);
+    expect(fetchMock.mock.calls.some(([u]) => String(u).endsWith('/ingest/popup'))).toBe(true);
+
+    resolveIngest(new Response(null, { status: 204 }));
+    await Promise.resolve();
+    sdk.logout();
+  });
+
   it('flushes queued events on visible even when popup fetch is throttled', async () => {
     let nowMs = 1_000_000;
     const storage = createMemoryStorage();
@@ -923,6 +994,9 @@ describe('PopupClient & fetch lifecycle', () => {
       await vi.advanceTimersByTimeAsync(0);
       resolveImpression(new Response(null, { status: 204 }));
       await refresh;
+      await vi.waitFor(() => {
+        expect(eventTokens).toHaveLength(3);
+      });
 
       expect(warnSpy).not.toHaveBeenCalled();
       expect(eventTokens).toEqual([oldToken, oldToken, newToken]);

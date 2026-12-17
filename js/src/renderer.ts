@@ -121,6 +121,10 @@ const SHADOW_STYLES = `
   max-height: calc(100vh - 32px);
   box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.35);
 }
+.optikpi-media-stack {
+  position: absolute;
+  inset: 0;
+}
 .optikpi-media {
   position: absolute;
   inset: 0;
@@ -296,6 +300,13 @@ export function renderModalPopup(
     }
   };
 
+  let mediaOverlayEl: HTMLElement | null = null;
+  const enterNoMediaState = () => {
+    mediaOverlayEl?.remove();
+    mediaOverlayEl = null;
+    applyForeground(popup.theme.text, false);
+  };
+
   let destroyed = false;
 
   const onKeyDown = (event: KeyboardEvent) => {
@@ -331,9 +342,28 @@ export function renderModalPopup(
     };
 
     if (popup.video?.url) {
+      const stillImage = popup.image;
+      const posterUrl =
+        popup.video.posterUrl?.trim() || stillImage?.url?.trim() || undefined;
+
+      let mediaHost: HTMLElement = modal;
+      let videoFailed = false;
+
+      if (stillImage?.url) {
+        const stack = doc.createElement('div');
+        stack.className = 'optikpi-media-stack';
+        stack.setAttribute('data-testid', 'optikpi-media-stack');
+        const backingEl = createStillImageElement(doc, stillImage, () => {
+          if (videoFailed) enterNoMediaState();
+        });
+        attachTap(backingEl);
+        stack.appendChild(backingEl);
+        modal.appendChild(stack);
+        mediaHost = stack;
+      }
+
       const videoEl = doc.createElement('video');
       videoEl.src = popup.video.url;
-      const posterUrl = popup.video.posterUrl?.trim() || undefined;
       if (posterUrl) {
         videoEl.poster = posterUrl;
       }
@@ -354,24 +384,16 @@ export function renderModalPopup(
 
       videoEl.addEventListener('error', () => {
         if (!videoEl.isConnected) return;
-        if (popup.image?.url) {
-          const fallbackEl = createStillImageElement(doc, popup.image, () => {
-            applyForeground(popup.theme.text, false);
-          });
-          attachTap(fallbackEl);
-          videoEl.replaceWith(fallbackEl);
-        } else {
-          videoEl.remove();
-          // Video-only with no fallback: restore theme text colors on the light background.
-          applyForeground(popup.theme.text, false);
+        videoFailed = true;
+        videoEl.remove();
+        if (!stillImage?.url) {
+          enterNoMediaState();
         }
       });
 
-      modal.appendChild(videoEl);
+      mediaHost.appendChild(videoEl);
     } else if (popup.image?.url) {
-      const imgEl = createStillImageElement(doc, popup.image, () => {
-        applyForeground(popup.theme.text, false);
-      });
+      const imgEl = createStillImageElement(doc, popup.image, enterNoMediaState);
       attachTap(imgEl);
       modal.appendChild(imgEl);
     }
@@ -379,12 +401,12 @@ export function renderModalPopup(
 
   // Media overlay
   if (popup.overlay) {
-    const overlayEl = doc.createElement('div');
-    overlayEl.className = 'optikpi-overlay';
-    overlayEl.setAttribute('data-testid', 'optikpi-overlay');
-    overlayEl.style.background = popup.overlay.background;
-    overlayEl.style.opacity = String(popup.overlay.opacity);
-    modal.appendChild(overlayEl);
+    mediaOverlayEl = doc.createElement('div');
+    mediaOverlayEl.className = 'optikpi-overlay';
+    mediaOverlayEl.setAttribute('data-testid', 'optikpi-overlay');
+    mediaOverlayEl.style.background = popup.overlay.background;
+    mediaOverlayEl.style.opacity = String(popup.overlay.opacity);
+    modal.appendChild(mediaOverlayEl);
   }
 
   // Close button

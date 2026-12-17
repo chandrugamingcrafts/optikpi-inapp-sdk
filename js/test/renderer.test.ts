@@ -37,8 +37,12 @@ describe('Modal renderer (Shadow DOM)', () => {
     const video = handle.shadowRoot.querySelector<HTMLVideoElement>('[data-testid="optikpi-video"]');
     expect(video).not.toBeNull();
     expect(video!.src).toBe(sampleModalVideo.video.url);
-    expect(video!.getAttribute('poster')).toBeNull();
-    expect(video!.poster).toBe('');
+    const backingBeforeError = handle.shadowRoot.querySelector<HTMLImageElement>(
+      '[data-testid="optikpi-image"]'
+    );
+    expect(backingBeforeError).not.toBeNull();
+    expect(backingBeforeError!.src).toBe(sampleModalVideo.image.url);
+    expect(video!.poster).toBe(sampleModalVideo.image.url);
     expect(video!.preload).toBe('auto');
     expect(video!.muted).toBe(true);
     expect(video!.loop).toBe(true);
@@ -332,6 +336,43 @@ describe('Modal renderer (Shadow DOM)', () => {
     handle.destroy();
   });
 
+  it('removes the media overlay when the still image fails to load', () => {
+    const content = parsePopupContent({
+      version: 1,
+      layout: 'modal',
+      size: 'md',
+      title: 'Overlay gone',
+      body: 'Readable on light background',
+      theme: {
+        background: '#FFFFFF',
+        text: '#101828',
+        primary: '#7F56D9',
+        overlayOpacity: 0.5,
+        radius: 16
+      },
+      overlay: { mode: 'solid', color: '#000000', opacity: 1 },
+      image: { url: 'https://cdn.example/missing.png', alt: 'gone' },
+      buttons: [{ label: 'Primary', style: 'primary', action: { type: 'dismiss' } }]
+    })!;
+    const resolved = resolveWebPopup(content);
+    const handle = renderModalPopup(resolved, {
+      onButtonClick: vi.fn(),
+      onImageTap: vi.fn(),
+      onDismiss: vi.fn()
+    });
+
+    expect(handle.shadowRoot.querySelector('[data-testid="optikpi-overlay"]')).not.toBeNull();
+
+    const img = handle.shadowRoot.querySelector<HTMLImageElement>('[data-testid="optikpi-image"]')!;
+    img.dispatchEvent(new Event('error'));
+
+    expect(handle.shadowRoot.querySelector('[data-testid="optikpi-overlay"]')).toBeNull();
+    const modal = handle.shadowRoot.querySelector<HTMLElement>('[data-testid="optikpi-modal"]')!;
+    expect(modal.style.color).toBe('rgb(16, 24, 40)');
+
+    handle.destroy();
+  });
+
   it('restores theme text colors when video fails with no fallback image', () => {
     const content = parsePopupContent({
       version: 1,
@@ -375,7 +416,7 @@ describe('Modal renderer (Shadow DOM)', () => {
     handle.destroy();
   });
 
-  it('omits poster attribute when video.posterUrl is absent and swaps to fallback image on error', () => {
+  it('shows still image under video and as poster when posterUrl is absent, then keeps image on video error', () => {
     const content = parsePopupContent({
       version: 1,
       layout: 'modal',
@@ -395,19 +436,16 @@ describe('Modal renderer (Shadow DOM)', () => {
 
     const video = handle.shadowRoot.querySelector<HTMLVideoElement>('[data-testid="optikpi-video"]');
     expect(video).not.toBeNull();
-    expect(video!.hasAttribute('poster')).toBe(false);
-    expect(handle.shadowRoot.querySelector('[data-testid="optikpi-image"]')).toBeNull();
+    expect(video!.poster).toBe('https://cdn.example/fallback.png');
+    const backingImg = handle.shadowRoot.querySelector<HTMLImageElement>('[data-testid="optikpi-image"]');
+    expect(backingImg).not.toBeNull();
+    expect(backingImg!.src).toBe('https://cdn.example/fallback.png');
 
     video!.dispatchEvent(new Event('error'));
 
     expect(handle.shadowRoot.querySelector('[data-testid="optikpi-video"]')).toBeNull();
-    const fallbackImg = handle.shadowRoot.querySelector<HTMLImageElement>(
-      '[data-testid="optikpi-image"]'
-    );
-    expect(fallbackImg).not.toBeNull();
-    expect(fallbackImg!.tagName).toBe('IMG');
-    expect(fallbackImg!.src).toBe('https://cdn.example/fallback.png');
-    expect(fallbackImg!.alt).toBe('Fallback still');
+    expect(handle.shadowRoot.querySelector('[data-testid="optikpi-image"]')).toBe(backingImg);
+    expect(backingImg!.alt).toBe('Fallback still');
 
     handle.destroy();
   });

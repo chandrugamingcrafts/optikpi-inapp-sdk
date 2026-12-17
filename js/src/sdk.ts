@@ -122,7 +122,7 @@ export class OptikpiInAppController {
 
     this.attachLifecycleListeners();
 
-    await this.flushEvents();
+    void this.flushEvents();
     if (this.authPaused) return;
     await this.fetchAndShow();
   }
@@ -156,7 +156,7 @@ export class OptikpiInAppController {
       this.lastFetchAtMs = 0;
     }
 
-    await this.flushEvents();
+    void this.flushEvents();
     if (this.authPaused) return;
     await this.fetchAndShow();
   }
@@ -235,7 +235,7 @@ export class OptikpiInAppController {
       // can retry at the next fetch moment instead of inheriting the prior interval.
       this.lastFetchAtMs = this.now();
       this.nextCheckAfterSec = clampNextCheckAfterSec(result.nextCheckAfterSec);
-      await this.flushEvents();
+      void this.flushEvents();
       if (this.authPaused || this.context !== currentContext) return;
 
       // Recheck visibility after the async fetch: a hidden tab must not consume a popup.
