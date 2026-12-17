@@ -162,21 +162,59 @@ export class ShownStore {
     return this.loadFresh().has(id);
   }
 
-  markShown(id: string): void {
+  /**
+   * Atomically records `id` if it is not already shown.
+   * Returns true only for the caller that won the claim.
+   */
+  claimShown(id: string): boolean {
+    const token = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    const claimKey = `${ShownStore.STORAGE_KEY}.claim`;
     try {
-      withSyncStorageLock(this.storage, () => {
-        const set = this.loadFresh();
-        if (set.has(id)) return;
-        set.add(id);
-        const list = Array.from(set);
-        const trimmed =
-          list.length > ShownStore.MAX_IDS ? list.slice(list.length - ShownStore.MAX_IDS) : list;
-        this.cache = new Set(trimmed);
-        writeJsonArray(this.storage, ShownStore.STORAGE_KEY, trimmed);
+      return withSyncStorageLock(this.storage, () => {
+        for (let attempt = 0; attempt < 8; attempt++) {
+          const ids = this.readIds();
+          if (ids.includes(id)) {
+            this.cache = new Set(ids);
+            return false;
+          }
+          this.storage.setItem(claimKey, token);
+          if (this.storage.getItem(claimKey) !== token) continue;
+          const latest = this.readIds();
+          if (latest.includes(id)) {
+            this.cache = new Set(latest);
+            return false;
+          }
+          const next = [...latest, id];
+          const trimmed =
+            next.length > ShownStore.MAX_IDS ? next.slice(next.length - ShownStore.MAX_IDS) : next;
+          writeJsonArray(this.storage, ShownStore.STORAGE_KEY, trimmed);
+          if (this.storage.getItem(claimKey) !== token) continue;
+          const verify = this.readIds();
+          this.cache = new Set(verify);
+          return verify.includes(id);
+        }
+        return false;
       });
     } catch {
-      // Persistence must not throw into popup interaction handlers.
+      return false;
     }
+  }
+
+  /** Drops a claim when the popup will not actually be retained. */
+  releaseShown(id: string): void {
+    try {
+      withSyncStorageLock(this.storage, () => {
+        const ids = this.readIds().filter((item) => item !== id);
+        this.cache = new Set(ids);
+        writeJsonArray(this.storage, ShownStore.STORAGE_KEY, ids);
+      });
+    } catch {
+      this.cache = null;
+    }
+  }
+
+  markShown(id: string): void {
+    this.claimShown(id);
   }
 
   clearCache(): void {
@@ -228,6 +266,7 @@ type FlushRequest = {
   client: PopupClient;
   context: RequestContext;
   options?: SendEventsOptions;
+  isEligible?: () => boolean;
 };
 
 export class EventQueue {
@@ -247,6 +286,11 @@ export class EventQueue {
   private debounceTimer: ReturnType<typeof setTimeout> | null = null;
   private flushing: Promise<void> | null = null;
   private nextFlush: FlushRequest | null = null;
+  private readonly inflightIds = new Set<string>();
+  /** Ids already handed to an unload keepalive POST; skip them in the in-flight pass. */
+  private readonly handedOffIds = new Set<string>();
+  /** Set when an unload flush arrives so later batches of the in-flight pass use keepalive. */
+  private preferKeepalive = false;
   private seq = 0;
 
   constructor(options?: EventQueueOptions) {
@@ -343,7 +387,7 @@ export class EventQueue {
       this.debounceTimer = null;
       // Honors authPaused / logout that happened after the debounce was scheduled.
       if (isEligible && !isEligible()) return;
-      void this.flush(client, context).catch((error: unknown) => {
+      void this.flush(client, context, undefined, isEligible).catch((error: unknown) => {
         if (error instanceof PopupHttpError && error.isAuthFailure) {
           onAuthFailure?.();
         }
@@ -371,43 +415,60 @@ export class EventQueue {
   flush(
     client: PopupClient,
     context: RequestContext,
-    options?: SendEventsOptions
+    options?: SendEventsOptions,
+    isEligible?: () => boolean
   ): Promise<void> {
     this.cancelScheduledFlush();
+    const request: FlushRequest = { client, context, options, isEligible };
     if (this.flushing) {
-      this.nextFlush = { client, context, options };
+      this.nextFlush = request;
+      if (options?.keepalive) {
+        // pagehide cannot wait for the in-flight non-keepalive POST to settle.
+        this.preferKeepalive = true;
+        this.dispatchKeepaliveRemainder(client, context);
+      }
       return this.flushing;
     }
 
     const run = (async () => {
       try {
-        let current: FlushRequest = { client, context, options };
+        let current: FlushRequest = request;
         while (true) {
           this.nextFlush = null;
-          try {
-            await this.flushOnce(current.client, current.context, current.options);
-          } catch (error) {
-            if (error instanceof PopupHttpError && error.isAuthFailure) {
-              // Concurrent flush() may have set nextFlush during the await above.
-              const pending = this.readNextFlush();
-              // Swallow only when a pending flush replaces auth (e.g. setPlayerToken).
-              // Same-token overlap must propagate 401/403 so the SDK can pause.
-              if (
-                !pending ||
-                (pending.context.playerToken === current.context.playerToken &&
-                  pending.context.apiKey === current.context.apiKey)
-              ) {
-                throw error;
+          if (current.isEligible && !current.isEligible()) {
+            logDebug('event flush skipped: session no longer eligible');
+          } else {
+            try {
+              await this.flushOnce(current.client, current.context, current.options, current.isEligible);
+            } catch (error) {
+              if (error instanceof PopupHttpError && error.isAuthFailure) {
+                // Concurrent flush() may have set nextFlush during the await above.
+                const pending = this.readNextFlush();
+                // Swallow only when a pending flush replaces auth (e.g. setPlayerToken).
+                // Same-token overlap must propagate 401/403 so the SDK can pause.
+                if (
+                  !pending ||
+                  (pending.context.playerToken === current.context.playerToken &&
+                    pending.context.apiKey === current.context.apiKey)
+                ) {
+                  throw error;
+                }
               }
             }
           }
           const queued = this.readNextFlush();
           if (!queued) break;
+          if (queued.isEligible && !queued.isEligible()) {
+            this.nextFlush = null;
+            break;
+          }
           current = queued;
           this.nextFlush = null;
         }
       } finally {
         this.flushing = null;
+        this.preferKeepalive = false;
+        this.handedOffIds.clear();
       }
     })();
 
@@ -415,10 +476,48 @@ export class EventQueue {
     return run;
   }
 
+  /**
+   * Synchronously starts a keepalive POST for queued events that are not already
+   * in the in-flight batch, so unload does not depend on the pending request surviving.
+   */
+  private dispatchKeepaliveRemainder(client: PopupClient, context: RequestContext): void {
+    const extras = this.readQueue().filter(
+      (item) =>
+        item.workspaceId === context.workspaceId &&
+        item.playerId === context.playerId &&
+        !this.inflightIds.has(item.id)
+    );
+    if (extras.length === 0) return;
+    const batch = extras.slice(0, this.batchSize);
+    for (const item of batch) {
+      this.inflightIds.add(item.id);
+      this.handedOffIds.add(item.id);
+    }
+    const sentIds = new Set(batch.map((item) => item.id));
+    void client
+      .sendEvents(
+        context,
+        batch.map((item) => item.event),
+        { keepalive: true }
+      )
+      .then(() => {
+        const remaining = this.readQueue().filter((item) => !sentIds.has(item.id));
+        this.writeQueue(remaining);
+      })
+      .catch((error: unknown) => {
+        for (const id of sentIds) this.handedOffIds.delete(id);
+        logDebug('keepalive remainder failed, will retry later', error);
+      })
+      .finally(() => {
+        for (const id of sentIds) this.inflightIds.delete(id);
+      });
+  }
+
   private async flushOnce(
     client: PopupClient,
     context: RequestContext,
-    options?: SendEventsOptions
+    options?: SendEventsOptions,
+    isEligible?: () => boolean
   ): Promise<void> {
     const matching = this.readQueue().filter(
       (item) =>
@@ -426,14 +525,25 @@ export class EventQueue {
     );
 
     for (let start = 0; start < matching.length; start += this.batchSize) {
-      const batch = matching.slice(start, start + this.batchSize);
+      if (isEligible && !isEligible()) {
+        logDebug('event flush stopped between batches: session no longer eligible');
+        return;
+      }
+      const batch = matching
+        .slice(start, start + this.batchSize)
+        .filter((item) => !this.inflightIds.has(item.id) && !this.handedOffIds.has(item.id));
+      if (batch.length === 0) continue;
+      for (const item of batch) this.inflightIds.add(item.id);
+      const sentIds = new Set(batch.map((item) => item.id));
+      const sendOptions = this.preferKeepalive ? { ...options, keepalive: true } : options;
       try {
         await client.sendEvents(
           context,
           batch.map((item) => item.event),
-          options
+          sendOptions
         );
       } catch (error) {
+        for (const id of sentIds) this.inflightIds.delete(id);
         if (error instanceof PopupHttpError && error.isAuthFailure) {
           logDebug(`event send refused (${error.status}), pausing`);
           throw error;
@@ -442,7 +552,6 @@ export class EventQueue {
         return;
       }
 
-      const sentIds = new Set(batch.map((item) => item.id));
       await withAsyncStorageLock(this.storage, () => {
         for (let attempt = 0; attempt < 16; attempt++) {
           const remaining = this.readQueue().filter((item) => !sentIds.has(item.id));
@@ -452,6 +561,7 @@ export class EventQueue {
           }
         }
       });
+      for (const id of sentIds) this.inflightIds.delete(id);
     }
   }
 }

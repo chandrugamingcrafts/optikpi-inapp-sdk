@@ -281,6 +281,19 @@ export class OptikpiInAppController {
       return;
     }
 
+    // Claim before render so a second tab that lost the race never keeps a modal.
+    if (!this.shownStore.claimShown(popup.id)) {
+      logDebug(`popup ${popup.id} already claimed`);
+      return;
+    }
+    if (this.doc.visibilityState !== 'visible' || this.activeModal) {
+      this.shownStore.releaseShown(popup.id);
+      if (!this.activeModal) {
+        this.pendingPopup = { popup, context };
+      }
+      return;
+    }
+
     const resolved = resolveWebPopup(popup.content);
 
     const handle = renderModalPopup(
@@ -332,13 +345,13 @@ export class OptikpiInAppController {
     // Final visibility check after sync DOM work: only then is the popup "drawn".
     if (this.doc.visibilityState !== 'visible') {
       handle.destroy();
+      this.shownStore.releaseShown(popup.id);
       this.pendingPopup = { popup, context };
       logDebug('deferred popup after render; document not visible');
       return;
     }
 
     this.activeModal = handle;
-    this.shownStore.markShown(popup.id);
     this.trackEvent(
       {
         trackingId: popup.trackingId,
@@ -419,7 +432,9 @@ export class OptikpiInAppController {
     if (!this.context || !this.client || this.authPaused) return;
     const currentContext = this.context;
     try {
-      await this.eventQueue.flush(this.client, currentContext, options);
+      await this.eventQueue.flush(this.client, currentContext, options, () => {
+        return !this.authPaused && this.context === currentContext;
+      });
     } catch (error) {
       if (error instanceof PopupHttpError && error.isAuthFailure) {
         if (this.context === currentContext) {

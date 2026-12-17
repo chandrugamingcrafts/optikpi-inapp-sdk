@@ -242,6 +242,74 @@ describe('EventQueue', () => {
     expect(remaining.map((item) => item.event.trackingId)).toEqual(['trk_alive']);
   });
 
+  it('stops before later batches once the session is no longer eligible', async () => {
+    const storage = createMemoryStorage();
+    const queue = new EventQueue({ storage, batchSize: 50 });
+    for (let i = 0; i < 51; i++) {
+      queue.enqueue(
+        { trackingId: `trk_${i}`, type: 'impression', at: '2026-10-28T09:20:01.000Z' },
+        ctxPlayer1
+      );
+    }
+
+    let resolveFirst!: (value: Response) => void;
+    const firstResponse = new Promise<Response>((resolve) => {
+      resolveFirst = resolve;
+    });
+    let calls = 0;
+    const fetchMock = vi.fn<typeof globalThis.fetch>().mockImplementation(() => {
+      calls += 1;
+      if (calls === 1) return firstResponse;
+      return Promise.resolve(new Response(null, { status: 204 }));
+    });
+    const client = new PopupClient(fetchMock);
+    let eligible = true;
+    const pending = queue.flush(client, ctxPlayer1, undefined, () => eligible);
+
+    await Promise.resolve();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    eligible = false;
+    resolveFirst(new Response(null, { status: 204 }));
+    await pending;
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(queue.size).toBe(1);
+  });
+
+  it('sends a keepalive remainder immediately when unload overlaps an in-flight post', async () => {
+    const storage = createMemoryStorage();
+    const queue = new EventQueue({ storage });
+    queue.enqueue(
+      { trackingId: 'trk_inflight', type: 'impression', at: '2026-10-28T09:20:01.000Z' },
+      ctxPlayer1
+    );
+
+    let resolveFirst!: (value: Response) => void;
+    const firstResponse = new Promise<Response>((resolve) => {
+      resolveFirst = resolve;
+    });
+    let calls = 0;
+    const fetchMock = vi.fn<typeof globalThis.fetch>().mockImplementation(() => {
+      calls += 1;
+      if (calls === 1) return firstResponse;
+      return Promise.resolve(new Response(null, { status: 204 }));
+    });
+    const client = new PopupClient(fetchMock);
+
+    const pending = queue.flush(client, ctxPlayer1);
+    queue.enqueue(
+      { trackingId: 'trk_click', type: 'click', at: '2026-10-28T09:20:02.000Z', buttonIndex: 0 },
+      ctxPlayer1
+    );
+    void queue.flush(client, ctxPlayer1, { keepalive: true });
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[1]?.[1]?.keepalive).toBe(true);
+
+    resolveFirst(new Response(null, { status: 204 }));
+    await pending;
+  });
+
   it('retries with a pending flush that replaces the player token', async () => {
     const storage = createMemoryStorage();
     const queue = new EventQueue({ storage });
@@ -336,6 +404,19 @@ describe('ShownStore cross-tab sync', () => {
     const stored = JSON.parse(shared.getItem(ShownStore.STORAGE_KEY)!) as string[];
     expect(stored).toEqual(expect.arrayContaining(['pop_a', 'pop_b', 'pop_c']));
     expect(stored).not.toEqual(['pop_c']);
+
+    tabA.dispose();
+    tabB.dispose();
+  });
+
+  it('lets only one tab claim a popup id', () => {
+    const shared = createMemoryStorage();
+    const tabA = new ShownStore(shared);
+    const tabB = new ShownStore(shared);
+
+    expect(tabA.claimShown('pop_once')).toBe(true);
+    expect(tabB.claimShown('pop_once')).toBe(false);
+    expect(tabB.has('pop_once')).toBe(true);
 
     tabA.dispose();
     tabB.dispose();
