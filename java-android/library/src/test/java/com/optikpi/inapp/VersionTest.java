@@ -7,6 +7,6 @@ import org.junit.Test;
 public class VersionTest {
   @Test
   public void versionMatchesReadme() {
-    assertEquals("0.1.0", Version.OPTIKPI_INAPP_VERSION);
+    assertEquals("0.2.0", Version.OPTIKPI_INAPP_VERSION);
   }
 }

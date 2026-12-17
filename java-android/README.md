@@ -39,7 +39,7 @@ dependencies {
 }
 ```
 
-Pin the same commit as tag `java-android-v0.1.0` (or your chosen release) when you vendor or submodule
+Pin the same commit as tag `java-android-v0.2.0` (or your chosen release) when you vendor or submodule
 the repo. The `INTERNET` permission is declared by the library and merges into your manifest.
 
 **2. Run a Gradle sync.**
