@@ -697,8 +697,8 @@ export class EventQueue {
             }
 
             if (!this.writeQueue([...queue, record])) {
-              // Leave the dedupe key unset so a later enqueue can retry after storage recovers.
               logDebug(`enqueue could not persist ${event.type} ${event.trackingId}`);
+              this.scheduleEnqueueRetry(event, owner, flushHint);
               return false;
             }
 
@@ -826,12 +826,8 @@ export class EventQueue {
     }
     const pendingEntries = [...this.pendingEnqueueRetries.entries()];
     this.pendingEnqueueRetries.clear();
-    for (const [key, item] of pendingEntries) {
-      if (item.flushHint?.isEligible && !item.flushHint.isEligible()) {
-        this.pendingEnqueueRetries.set(key, item);
-        continue;
-      }
-      this.enqueue(item.event, item.owner, item.flushHint, { onMutexBusy: 'keepaliveOrphan' });
+    for (const [, item] of pendingEntries) {
+      this.enqueue(item.event, item.owner, undefined, { onMutexBusy: 'keepaliveOrphan' });
     }
     this.ensureEnqueueRetryTimer();
   }

@@ -50,7 +50,7 @@ describe('EventQueue', () => {
     expect(queue.size).toBe(2);
   });
 
-  it('leaves a failed enqueue retryable when the queue write does not persist', () => {
+  it('leaves a failed enqueue retryable when the queue write does not persist', async () => {
     const data = new Map<string, string>();
     let failQueue = true;
     const storage: StorageAdapter = {
@@ -78,7 +78,7 @@ describe('EventQueue', () => {
     expect(data.get(EventQueue.TRACKED_KEY) ?? '').not.toContain('trk_click:click');
 
     failQueue = false;
-    expect(queue.enqueue(click, ctxPlayer1)).toBe(true);
+    await vi.advanceTimersByTimeAsync(50);
     expect(queue.size).toBe(1);
     expect(data.get(EventQueue.TRACKED_KEY)).toContain('trk_click:click');
   });
@@ -992,11 +992,10 @@ describe('ShownStore cross-tab sync', () => {
     expect(secondBody.events.some((e) => e.type === 'click')).toBe(true);
   });
 
-  it('retains deferred events for inactive players during prepareForUnloadFlush', async () => {
-    vi.useFakeTimers();
+  it('persists deferred events during prepareForUnloadFlush even when send is ineligible', async () => {
     const backing = createMemoryStorage();
     let lockBusy = true;
-    const lockHeldAt = Date.now();
+    let lockHeldAt = Date.now();
     const storage: StorageAdapter = {
       getItem: (k) => {
         if (k === 'optikpi_inapp.lock' && lockBusy) return `${lockHeldAt}-busy`;
@@ -1008,7 +1007,6 @@ describe('ShownStore cross-tab sync', () => {
     const fetchMock = vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response(null, { status: 204 }));
     const client = new PopupClient(fetchMock);
     const queue = new EventQueue({ storage });
-    let eligible = false;
     const clickP1: PopupEvent = {
       trackingId: 'trk_p1',
       type: 'click',
@@ -1021,16 +1019,14 @@ describe('ShownStore cross-tab sync', () => {
         client,
         owner: { workspaceId: ctxPlayer1.workspaceId, playerId: ctxPlayer1.playerId },
         resolveContext: () => ctxPlayer1,
-        isEligible: () => eligible
+        isEligible: () => false
       })
     ).toBe(false);
 
-    queue.prepareForUnloadFlush();
     lockBusy = false;
-    eligible = true;
-    await vi.advanceTimersByTimeAsync(50);
+    queue.prepareForUnloadFlush();
     expect(queue.size).toBe(1);
-    vi.useRealTimers();
+    expect(backing.getItem(EventQueue.TRACKED_KEY) ?? '').toContain('trk_p1:click');
   });
 
   it('persists deferred enqueues without a flush hint during prepareForUnloadFlush', async () => {

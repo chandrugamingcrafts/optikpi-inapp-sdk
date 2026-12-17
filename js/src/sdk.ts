@@ -48,6 +48,8 @@ export class OptikpiInAppController {
   private listenersAttached = false;
   private autoDismissTimer: ReturnType<typeof setTimeout> | null = null;
   private impressionFrameId: number | null = null;
+  /** Monotonic id so older in-flight popup GETs cannot overwrite newer fetch results. */
+  private popupFetchGeneration = 0;
   /** Popup awaiting the second paint frame before impression is recorded. */
   private impressionPending: { popup: InAppPopup; context: RequestContext } | null = null;
 
@@ -117,6 +119,7 @@ export class OptikpiInAppController {
     this.authPaused = false;
     this.lastFetchAtMs = 0;
     this.nextCheckAfterSec = DEFAULT_NEXT_CHECK_SEC;
+    this.popupFetchGeneration = 0;
 
     if (!options.apiKey || !options.baseUrl) {
       logWarn('init requires non-empty apiKey and baseUrl');
@@ -179,6 +182,7 @@ export class OptikpiInAppController {
     };
     this.authPaused = false;
     if (playerChanged) {
+      this.popupFetchGeneration += 1;
       this.closeActiveModal();
       this.cancelClaimRetry();
       this.pendingPopup = null;
@@ -196,6 +200,7 @@ export class OptikpiInAppController {
   }
 
   logout(): void {
+    this.popupFetchGeneration += 1;
     this.closeActiveModal();
     this.cancelClaimRetry();
     this.pendingPopup = null;
@@ -369,11 +374,14 @@ export class OptikpiInAppController {
   private async fetchAndShow(): Promise<void> {
     if (!this.context || !this.client || this.authPaused) return;
     const currentContext = this.context;
+    const fetchGeneration = ++this.popupFetchGeneration;
 
     try {
       const result = await this.client.fetchPopups(currentContext);
-      // Guard against logout or player switch mid-flight
-      if (this.context !== currentContext) return;
+      // Guard against logout, player switch, or a newer overlapping fetch.
+      if (this.context !== currentContext || fetchGeneration !== this.popupFetchGeneration) {
+        return;
+      }
 
       // Cooldown starts only after a successful response so failed due fetches
       // can retry at the next fetch moment instead of inheriting the prior interval.
@@ -400,7 +408,10 @@ export class OptikpiInAppController {
     } catch (error) {
       if (error instanceof PopupHttpError && error.isAuthFailure) {
         // Ignore auth failures from obsolete in-flight requests after token/context replacement.
-        if (this.context === currentContext) {
+        if (
+          this.context === currentContext &&
+          fetchGeneration === this.popupFetchGeneration
+        ) {
           this.pauseAuthentication(
             `fetch refused with ${error.status}; pausing until new playerToken`
           );
