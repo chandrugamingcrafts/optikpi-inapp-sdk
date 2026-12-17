@@ -166,7 +166,8 @@ describe('Modal renderer (Shadow DOM)', () => {
     });
 
     const contentEl = handle.shadowRoot.querySelector<HTMLElement>('[data-testid="optikpi-content"]');
-    expect(contentEl?.style.justifyContent).toBe('center');
+    expect(contentEl?.style.justifyContent).toBe('flex-start');
+    expect(handle.shadowRoot.querySelector('.optikpi-content-inner--center')).not.toBeNull();
     expect(handle.shadowRoot.querySelector('[data-testid="optikpi-modal"]')?.getAttribute('data-content-level')).toBe(
       '2'
     );
@@ -266,6 +267,36 @@ describe('Modal renderer (Shadow DOM)', () => {
     const inner = handle.shadowRoot.querySelector('.optikpi-content-inner--bottom');
     expect(inner).not.toBeNull();
 
+    expect(contentEl?.style.justifyContent).toBe('flex-start');
+
+    handle.destroy();
+  });
+
+  it('keeps centered level-2 copy start-aligned when content overflows', () => {
+    const longBody = 'Line one.\n'.repeat(40);
+    const content = parsePopupContent({
+      version: 1,
+      layout: 'modal',
+      size: 'md',
+      title: 'Headline',
+      body: longBody,
+      webContentLevel: 2,
+      buttons: []
+    })!;
+    const resolved = resolveWebPopup(content);
+    const heightSpy = vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(320);
+    const handle = renderModalPopup(resolved, {
+      onButtonClick: vi.fn(),
+      onImageTap: vi.fn(),
+      onDismiss: vi.fn()
+    });
+
+    const contentEl = handle.shadowRoot.querySelector<HTMLElement>('[data-testid="optikpi-content"]')!;
+    expect(contentEl.style.justifyContent).toBe('flex-start');
+    expect(handle.shadowRoot.querySelector('.optikpi-content-inner--center')).not.toBeNull();
+    expect(contentEl.scrollTop).toBe(0);
+
+    heightSpy.mockRestore();
     handle.destroy();
   });
 

@@ -713,6 +713,36 @@ describe('ShownStore cross-tab sync', () => {
     store.dispose();
   });
 
+  it('does not persist shown-id pruning while the storage mutex is busy', () => {
+    let nowMs = 1_000_000;
+    const backing = createMemoryStorage();
+    const writer = new ShownStore(backing, { now: () => nowMs });
+    writer.markShown('stale', new Date(nowMs + 1_000));
+    writer.markShown('keep');
+    nowMs += 2_000;
+    nowMs += ShownStore.EXPIRY_GRACE_MS;
+
+    const lockHeldAt = Date.now();
+    const storage: StorageAdapter = {
+      getItem: (k) => {
+        if (k === 'optikpi_inapp.lock') return `${lockHeldAt}-busy`;
+        return backing.getItem(k);
+      },
+      setItem: (k, v) => backing.setItem(k, v),
+      removeItem: (k) => backing.removeItem(k)
+    };
+    const reader = new ShownStore(storage, { now: () => nowMs });
+
+    expect(reader.has('stale')).toBe(false);
+    expect(reader.has('keep')).toBe(true);
+    const stored = backing.getItem(ShownStore.STORAGE_KEY) ?? '';
+    expect(stored).toContain('keep');
+    expect(stored).toContain('stale');
+
+    writer.dispose();
+    reader.dispose();
+  });
+
   it('does not erase a new claim when another store prunes expired ids on has()', () => {
     let nowMs = 1_000_000;
     const shared = createMemoryStorage();

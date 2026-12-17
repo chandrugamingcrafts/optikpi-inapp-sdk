@@ -111,11 +111,21 @@ function withSyncStorageLock<T>(storage: StorageAdapter, fn: () => T, onBusy?: (
 }
 
 async function withAsyncStorageLock<T>(storage: StorageAdapter, fn: () => T | Promise<T>): Promise<T> {
+  const runWithSyncMutex = (): T => {
+    const result = fn();
+    if (result instanceof Promise) {
+      throw new Error('withAsyncStorageLock callback must be synchronous');
+    }
+    return result as T;
+  };
+
+  const execute = (): Promise<T> => Promise.resolve(withSyncStorageLock(storage, runWithSyncMutex));
+
   const locks = globalThis.navigator?.locks;
   if (locks && typeof locks.request === 'function') {
-    return locks.request('optikpi_inapp.storage', () => Promise.resolve(fn()));
+    return locks.request('optikpi_inapp.storage', execute);
   }
-  return withSyncStorageLock(storage, () => fn() as T);
+  return execute();
 }
 
 function subscribeStorageKey(
@@ -249,12 +259,11 @@ export class ShownStore {
 
   /** Always merge the latest shared IDs before selection/persistence. */
   private loadFresh(): Set<string> {
-    let entries: Map<string, number>;
-    try {
-      entries = withSyncStorageLock(this.storage, () => this.readPruneMaybePersist());
-    } catch {
-      entries = this.readEntriesForSelection();
-    }
+    const entries = withSyncStorageLock(
+      this.storage,
+      () => this.readPruneMaybePersist(),
+      () => this.readEntriesForSelection()
+    );
     this.cache = new Set(this.entryIds(entries));
     return this.cache;
   }

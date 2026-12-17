@@ -231,16 +231,13 @@ const SHADOW_STYLES = `
   pointer-events: auto;
 }
 .optikpi-content-inner--center {
-  min-height: 100%;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
+  width: 100%;
+  margin-top: auto;
+  margin-bottom: auto;
 }
 .optikpi-content-inner--bottom {
-  min-height: 100%;
-  display: flex;
-  flex-direction: column;
-  justify-content: flex-end;
+  width: 100%;
+  margin-top: auto;
 }
 .optikpi-title {
   margin: 0;
@@ -510,8 +507,7 @@ export function renderModalPopup(
   const contentEl = doc.createElement('div');
   contentEl.className = 'optikpi-content';
   contentEl.setAttribute('data-testid', 'optikpi-content');
-  contentEl.style.justifyContent =
-    popup.contentLevel === 1 ? 'flex-start' : popup.contentLevel === 2 ? 'center' : 'flex-end';
+  contentEl.style.justifyContent = 'flex-start';
 
   const contentInner = doc.createElement('div');
   contentInner.className =
