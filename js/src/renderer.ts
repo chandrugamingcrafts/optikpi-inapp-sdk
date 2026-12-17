@@ -348,12 +348,15 @@ export function renderModalPopup(
 
       let mediaHost: HTMLElement = modal;
       let videoFailed = false;
+      let backingImageAvailable = false;
 
       if (stillImage?.url) {
         const stack = doc.createElement('div');
         stack.className = 'optikpi-media-stack';
         stack.setAttribute('data-testid', 'optikpi-media-stack');
+        backingImageAvailable = true;
         const backingEl = createStillImageElement(doc, stillImage, () => {
+          backingImageAvailable = false;
           if (videoFailed) enterNoMediaState();
         });
         attachTap(backingEl);
@@ -386,7 +389,7 @@ export function renderModalPopup(
         if (!videoEl.isConnected) return;
         videoFailed = true;
         videoEl.remove();
-        if (!stillImage?.url) {
+        if (!backingImageAvailable) {
           enterNoMediaState();
         }
       });

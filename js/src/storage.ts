@@ -140,37 +140,114 @@ type ClaimOutcome = 'won' | 'lost' | 'contended' | 'unavailable';
 /** `contended` means the id is still unclaimed and the caller should retry. */
 export type ShownClaimResult = 'won' | 'lost' | 'contended';
 
+const SHOWN_NEVER_EXP_MS = 0;
+type ShownSerializedEntry = string | { id: string; exp: number };
+
+function parseShownEntry(item: unknown): { id: string; exp: number } | null {
+  if (typeof item === 'string' && item.length > 0) {
+    return { id: item, exp: SHOWN_NEVER_EXP_MS };
+  }
+  if (typeof item === 'object' && item !== null && !Array.isArray(item)) {
+    const record = item as Record<string, unknown>;
+    const id = record.id;
+    if (typeof id === 'string' && id.length > 0) {
+      const exp =
+        typeof record.exp === 'number' && Number.isFinite(record.exp)
+          ? record.exp
+          : SHOWN_NEVER_EXP_MS;
+      return { id, exp };
+    }
+  }
+  return null;
+}
+
+function serializeShownEntries(entries: Map<string, number>): ShownSerializedEntry[] {
+  const out: ShownSerializedEntry[] = [];
+  for (const [id, exp] of entries) {
+    if (exp === SHOWN_NEVER_EXP_MS) out.push(id);
+    else out.push({ id, exp });
+  }
+  return out;
+}
+
+export type ShownStoreDeps = {
+  now?: () => number;
+};
+
 export class ShownStore {
   static readonly STORAGE_KEY = 'optikpi_inapp.shown';
-  static readonly MAX_IDS = 500;
+  /** How long past popup expiry an id is kept (device clock may run ahead). */
+  static readonly EXPIRY_GRACE_MS = 30 * 24 * 60 * 60 * 1000;
 
   private readonly storage: StorageAdapter;
+  private readonly now: () => number;
   private cache: Set<string> | null = null;
   /** Claims kept when localStorage cannot persist them. Valid for this tab only. */
   private readonly sessionClaims = new Set<string>();
   private readonly unsubscribeStorage: () => void;
 
-  constructor(storage?: StorageAdapter) {
+  constructor(storage?: StorageAdapter, deps?: ShownStoreDeps) {
     this.storage = createSafeStorage(storage);
+    this.now = deps?.now ?? (() => Date.now());
     this.unsubscribeStorage = subscribeStorageKey(ShownStore.STORAGE_KEY, () => {
       this.cache = null;
     });
   }
 
-  private readIds(): string[] {
+  private readEntries(): Map<string, number> {
     const raw = readJsonArray<unknown>(this.storage, ShownStore.STORAGE_KEY);
-    return raw.filter((item): item is string => typeof item === 'string' && item.length > 0);
+    const entries = new Map<string, number>();
+    for (const item of raw) {
+      const parsed = parseShownEntry(item);
+      if (parsed) entries.set(parsed.id, parsed.exp);
+    }
+    return entries;
+  }
+
+  private writeEntries(entries: Map<string, number>): boolean {
+    return writeJsonArray(this.storage, ShownStore.STORAGE_KEY, serializeShownEntries(entries));
+  }
+
+  private expiryMillis(expiresAt?: Date | null): number {
+    if (!expiresAt) return SHOWN_NEVER_EXP_MS;
+    return Math.max(1, expiresAt.getTime());
+  }
+
+  /** Returns true when any expired record was removed. */
+  private pruneEntries(entries: Map<string, number>): boolean {
+    const nowMs = this.now();
+    const grace = ShownStore.EXPIRY_GRACE_MS;
+    let pruned = false;
+    for (const [id, exp] of entries) {
+      if (exp !== SHOWN_NEVER_EXP_MS && exp + grace <= nowMs) {
+        entries.delete(id);
+        pruned = true;
+      }
+    }
+    return pruned;
+  }
+
+  private entryIds(entries: Map<string, number>): string[] {
+    return [...entries.keys()];
   }
 
   private load(): Set<string> {
     if (this.cache) return this.cache;
-    this.cache = new Set(this.readIds());
+    const entries = this.readEntries();
+    if (this.pruneEntries(entries)) {
+      this.writeEntries(entries);
+    }
+    this.cache = new Set(this.entryIds(entries));
     return this.cache;
   }
 
   /** Always merge the latest shared IDs before selection/persistence. */
   private loadFresh(): Set<string> {
-    this.cache = new Set(this.readIds());
+    const entries = this.readEntries();
+    if (this.pruneEntries(entries)) {
+      this.writeEntries(entries);
+    }
+    this.cache = new Set(this.entryIds(entries));
     return this.cache;
   }
 
@@ -188,13 +265,13 @@ export class ShownStore {
    * A failed claimant never leaves `id` stored without a winner.
    * If persistence is unavailable, the claim is kept for this session only.
    */
-  claimShown(id: string): ShownClaimResult {
+  claimShown(id: string, expiresAt?: Date | null): ShownClaimResult {
     if (this.sessionClaims.has(id)) return 'lost';
     let outcome: ClaimOutcome;
     try {
       outcome = withSyncStorageLock(
         this.storage,
-        () => this.persistClaim(id),
+        () => this.persistClaim(id, expiresAt),
         () => 'contended'
       );
     } catch {
@@ -213,38 +290,40 @@ export class ShownStore {
    * Commits `id` only while this caller still holds the claim token.
    * Losing the token rolls the write back so a failed claimant cannot consume the popup.
    */
-  private persistClaim(id: string): ClaimOutcome {
+  private persistClaim(id: string, expiresAt?: Date | null): ClaimOutcome {
     const token = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
     const claimKey = `${ShownStore.STORAGE_KEY}.claim`;
+    const exp = this.expiryMillis(expiresAt);
     try {
       for (let attempt = 0; attempt < 8; attempt++) {
-        const ids = this.readIds();
-        if (ids.includes(id)) {
-          this.cache = new Set(ids);
+        const entries = this.readEntries();
+        this.pruneEntries(entries);
+        if (entries.has(id)) {
+          this.cache = new Set(this.entryIds(entries));
           return 'lost';
         }
         if (!this.tryAcquireClaim(claimKey, token)) continue;
         try {
-          const latest = this.readIds();
-          if (latest.includes(id)) {
-            this.cache = new Set(latest);
+          const latest = this.readEntries();
+          this.pruneEntries(latest);
+          if (latest.has(id)) {
+            this.cache = new Set(this.entryIds(latest));
             return 'lost';
           }
-          const next = [...latest, id];
-          const trimmed =
-            next.length > ShownStore.MAX_IDS ? next.slice(next.length - ShownStore.MAX_IDS) : next;
+          latest.set(id, exp);
+          const serialized = serializeShownEntries(latest);
           const previous = this.storage.getItem(ShownStore.STORAGE_KEY);
-          if (!writeJsonArray(this.storage, ShownStore.STORAGE_KEY, trimmed)) {
+          if (!writeJsonArray(this.storage, ShownStore.STORAGE_KEY, serialized)) {
             return 'unavailable';
           }
           if (this.storage.getItem(claimKey) !== token) {
-            const undo = this.undoUncommittedShownWrite(id, previous, trimmed);
+            const undo = this.undoUncommittedShownWrite(id, previous, serialized);
             if (undo === 'retry') continue;
             return undo;
           }
-          const verify = this.readIds();
-          this.cache = new Set(verify);
-          if (verify.includes(id)) return 'won';
+          const verify = this.readEntries();
+          this.cache = new Set(this.entryIds(verify));
+          if (verify.has(id)) return 'won';
         } finally {
           this.releaseClaim(claimKey, token);
         }
@@ -286,9 +365,9 @@ export class ShownStore {
   private undoUncommittedShownWrite(
     id: string,
     previous: string | null,
-    trimmed: string[]
+    serialized: ShownSerializedEntry[]
   ): 'retry' | 'lost' | 'unavailable' {
-    const expected = JSON.stringify(trimmed);
+    const expected = JSON.stringify(serialized);
     const current = this.storage.getItem(ShownStore.STORAGE_KEY);
     if (current === expected) {
       if (previous === null) this.storage.removeItem(ShownStore.STORAGE_KEY);
@@ -297,16 +376,16 @@ export class ShownStore {
       const restored = previous === null ? after === null : after === previous;
       if (restored) return 'retry';
     }
-    const ids = this.readIds();
-    this.cache = new Set(ids);
-    if (ids.includes(id)) return 'lost';
+    const entries = this.readEntries();
+    this.cache = new Set(this.entryIds(entries));
+    if (entries.has(id)) return 'lost';
     return current === expected ? 'unavailable' : 'retry';
   }
 
   /** Session-local win used when storage cannot record the claim. */
   private rememberSessionClaim(id: string): void {
     this.sessionClaims.add(id);
-    const ids = this.cache ?? new Set(this.readIds());
+    const ids = this.cache ?? new Set(this.entryIds(this.readEntries()));
     ids.add(id);
     this.cache = ids;
     logDebug(`shown claim for ${id} kept in session memory`);
@@ -317,17 +396,18 @@ export class ShownStore {
     this.sessionClaims.delete(id);
     try {
       withSyncStorageLock(this.storage, () => {
-        const ids = this.readIds().filter((item) => item !== id);
-        this.cache = new Set(ids);
-        writeJsonArray(this.storage, ShownStore.STORAGE_KEY, ids);
+        const entries = this.readEntries();
+        entries.delete(id);
+        this.cache = new Set(this.entryIds(entries));
+        this.writeEntries(entries);
       });
     } catch {
       this.cache = null;
     }
   }
 
-  markShown(id: string): void {
-    this.claimShown(id);
+  markShown(id: string, expiresAt?: Date | null): void {
+    this.claimShown(id, expiresAt);
   }
 
   clearCache(): void {

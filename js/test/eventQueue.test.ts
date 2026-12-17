@@ -657,6 +657,40 @@ describe('ShownStore cross-tab sync', () => {
     store.dispose();
   });
 
+  it('keeps every id for popups that never expire instead of truncating by count', () => {
+    const shared = createMemoryStorage();
+    const store = new ShownStore(shared);
+    for (let i = 0; i < 600; i++) {
+      expect(store.claimShown(`id-${i}`)).toBe('won');
+    }
+    const stored = JSON.parse(shared.getItem(ShownStore.STORAGE_KEY)!) as unknown[];
+    expect(stored.length).toBe(600);
+    expect(store.has('id-0')).toBe(true);
+    store.dispose();
+  });
+
+  it('drops expired ids after the grace period', () => {
+    let nowMs = 1_000_000;
+    const shared = createMemoryStorage();
+    const store = new ShownStore(shared, { now: () => nowMs });
+
+    store.markShown('short', new Date(nowMs + 1_000));
+    store.markShown('forever');
+    expect(store.has('short')).toBe(true);
+    expect(store.has('forever')).toBe(true);
+
+    nowMs += 2_000;
+    expect(store.has('short')).toBe(true);
+
+    nowMs += ShownStore.EXPIRY_GRACE_MS;
+    expect(store.has('short')).toBe(false);
+    expect(store.has('forever')).toBe(true);
+
+    const stored = JSON.parse(shared.getItem(ShownStore.STORAGE_KEY)!) as unknown[];
+    expect(stored).toEqual(['forever']);
+    store.dispose();
+  });
+
   it('reports contention when the shared mutex is busy and does not store the id', () => {
     const data = new Map<string, string>();
     const storage: StorageAdapter = {

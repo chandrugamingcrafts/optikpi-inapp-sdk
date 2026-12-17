@@ -293,7 +293,7 @@ export class OptikpiInAppController {
     }
 
     // Claim before render so a second tab that lost the race never keeps a modal.
-    const claim = this.shownStore.claimShown(popup.id);
+    const claim = this.shownStore.claimShown(popup.id, popup.expiresAt ?? null);
     if (claim === 'contended') {
       this.pendingPopup = { popup, context };
       this.scheduleClaimRetry();

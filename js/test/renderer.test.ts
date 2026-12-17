@@ -416,6 +416,48 @@ describe('Modal renderer (Shadow DOM)', () => {
     handle.destroy();
   });
 
+  it('restores theme text when the backing image fails before the video errors', () => {
+    const content = parsePopupContent({
+      version: 1,
+      layout: 'modal',
+      size: 'md',
+      title: 'Both media failed',
+      body: 'Readable after both errors',
+      theme: {
+        background: '#FFFFFF',
+        text: '#101828',
+        primary: '#7F56D9',
+        overlayOpacity: 0.5,
+        radius: 16
+      },
+      image: { url: 'https://cdn.example/missing.png', alt: 'gone' },
+      video: { url: 'https://cdn.example/broken.mp4', loop: true },
+      buttons: [
+        { label: 'Primary', style: 'primary', action: { type: 'dismiss' } },
+        { label: 'Secondary', style: 'secondary', action: { type: 'dismiss' } }
+      ]
+    })!;
+    const resolved = resolveWebPopup(content);
+    const handle = renderModalPopup(resolved, {
+      onButtonClick: vi.fn(),
+      onImageTap: vi.fn(),
+      onDismiss: vi.fn()
+    });
+
+    const modal = handle.shadowRoot.querySelector<HTMLElement>('[data-testid="optikpi-modal"]')!;
+    expect(modal.style.color).toBe('rgb(255, 255, 255)');
+
+    const img = handle.shadowRoot.querySelector<HTMLImageElement>('[data-testid="optikpi-image"]')!;
+    img.dispatchEvent(new Event('error'));
+
+    const video = handle.shadowRoot.querySelector<HTMLVideoElement>('[data-testid="optikpi-video"]')!;
+    video.dispatchEvent(new Event('error'));
+
+    expect(modal.style.color).toBe('rgb(16, 24, 40)');
+
+    handle.destroy();
+  });
+
   it('shows still image under video and as poster when posterUrl is absent, then keeps image on video error', () => {
     const content = parsePopupContent({
       version: 1,
