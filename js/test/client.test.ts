@@ -112,6 +112,27 @@ describe('PopupClient & fetch lifecycle', () => {
     sdk.logout();
   });
 
+  it('starts fetching when setPlayerToken supplies the first readable token after unreadable init', async () => {
+    const fetchMock = vi.fn<typeof globalThis.fetch>().mockResolvedValue(
+      new Response(JSON.stringify({ popups: [], nextCheckAfterSec: 60 }), { status: 200 })
+    );
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const sdk = new OptikpiInAppController({ storage: createMemoryStorage() });
+
+    await sdk.init({
+      apiKey: 'key',
+      playerToken: 'not-a-jwt',
+      baseUrl: 'https://dev.optikpi.com/apigw',
+      fetch: fetchMock
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    await sdk.setPlayerToken(makeToken('p1', 'w1'));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(String(fetchMock.mock.calls[0]![0])).toContain('/v1/inapp/popups');
+    sdk.logout();
+  });
+
   it('pauses on 403 and resumes when setPlayerToken provides a fresh token', async () => {
     let nowMs = 1_000_000;
     const fetchMock = vi

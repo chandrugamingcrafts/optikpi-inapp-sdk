@@ -669,6 +669,27 @@ describe('ShownStore cross-tab sync', () => {
     store.dispose();
   });
 
+  it('does not erase a new claim when another store prunes expired ids on has()', () => {
+    let nowMs = 1_000_000;
+    const shared = createMemoryStorage();
+    const tabA = new ShownStore(shared, { now: () => nowMs });
+    const tabB = new ShownStore(shared, { now: () => nowMs });
+
+    tabA.markShown('old-expired', new Date(nowMs + 1_000));
+    nowMs += 2_000;
+    expect(tabB.has('old-expired')).toBe(true);
+    nowMs += ShownStore.EXPIRY_GRACE_MS;
+    expect(tabB.has('old-expired')).toBe(false);
+
+    expect(tabA.claimShown('pop_new', new Date(nowMs + 60_000))).toBe('won');
+
+    expect(tabB.has('pop_new')).toBe(true);
+    expect(tabA.claimShown('pop_new')).toBe('lost');
+
+    tabA.dispose();
+    tabB.dispose();
+  });
+
   it('drops expired ids after the grace period', () => {
     let nowMs = 1_000_000;
     const shared = createMemoryStorage();

@@ -231,21 +231,29 @@ export class ShownStore {
     return [...entries.keys()];
   }
 
-  private load(): Set<string> {
-    if (this.cache) return this.cache;
+  /** Read + in-memory expiry only (no storage write). */
+  private readEntriesForSelection(): Map<string, number> {
+    const entries = this.readEntries();
+    this.pruneEntries(entries);
+    return entries;
+  }
+
+  /** Prunes expired ids and persists when anything was removed. Caller must hold the storage lock. */
+  private readPruneMaybePersist(): Map<string, number> {
     const entries = this.readEntries();
     if (this.pruneEntries(entries)) {
       this.writeEntries(entries);
     }
-    this.cache = new Set(this.entryIds(entries));
-    return this.cache;
+    return entries;
   }
 
   /** Always merge the latest shared IDs before selection/persistence. */
   private loadFresh(): Set<string> {
-    const entries = this.readEntries();
-    if (this.pruneEntries(entries)) {
-      this.writeEntries(entries);
+    let entries: Map<string, number>;
+    try {
+      entries = withSyncStorageLock(this.storage, () => this.readPruneMaybePersist());
+    } catch {
+      entries = this.readEntriesForSelection();
     }
     this.cache = new Set(this.entryIds(entries));
     return this.cache;
@@ -396,7 +404,7 @@ export class ShownStore {
     this.sessionClaims.delete(id);
     try {
       withSyncStorageLock(this.storage, () => {
-        const entries = this.readEntries();
+        const entries = this.readPruneMaybePersist();
         entries.delete(id);
         this.cache = new Set(this.entryIds(entries));
         this.writeEntries(entries);

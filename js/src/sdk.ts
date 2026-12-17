@@ -28,6 +28,8 @@ export class OptikpiInAppController {
   private readonly now: () => number;
 
   private client: PopupClient | null = null;
+  /** apiKey/baseUrl from init; kept when the first player token is unreadable. */
+  private setup: { apiKey: string; baseUrl: string } | null = null;
   private context: RequestContext | null = null;
   private onAction?: (event: OptikpiActionEvent) => void;
   private authPaused = false;
@@ -101,14 +103,20 @@ export class OptikpiInAppController {
 
     if (!options.apiKey || !options.baseUrl) {
       logWarn('init requires non-empty apiKey and baseUrl');
+      this.setup = null;
       this.context = null;
+      this.detachLifecycleListeners();
       return;
     }
+
+    this.setup = { apiKey: options.apiKey, baseUrl: options.baseUrl };
 
     const claims = readPlayerTokenClaims(options.playerToken);
     if (!claims) {
       logWarn('could not read sub/wid from playerToken; skipping fetch');
       this.context = null;
+      this.authPaused = false;
+      this.detachLifecycleListeners();
       return;
     }
 
@@ -128,7 +136,7 @@ export class OptikpiInAppController {
   }
 
   async setPlayerToken(playerToken: string): Promise<void> {
-    if (!this.context || !this.client) {
+    if (!this.setup || !this.client) {
       logWarn('setPlayerToken called before init');
       return;
     }
@@ -139,12 +147,16 @@ export class OptikpiInAppController {
       return;
     }
 
+    const previous = this.context;
     const playerChanged =
-      claims.playerId !== this.context.playerId || claims.workspaceId !== this.context.workspaceId;
+      !previous ||
+      claims.playerId !== previous.playerId ||
+      claims.workspaceId !== previous.workspaceId;
 
     this.context = {
-      ...this.context,
+      apiKey: this.setup.apiKey,
       playerToken,
+      baseUrl: this.setup.baseUrl,
       playerId: claims.playerId,
       workspaceId: claims.workspaceId
     };
@@ -154,6 +166,10 @@ export class OptikpiInAppController {
       this.cancelClaimRetry();
       this.pendingPopup = null;
       this.lastFetchAtMs = 0;
+    }
+
+    if (!previous) {
+      this.attachLifecycleListeners();
     }
 
     void this.flushEvents();
@@ -167,6 +183,7 @@ export class OptikpiInAppController {
     this.pendingPopup = null;
     this.eventQueue.cancelScheduledFlush();
     this.detachLifecycleListeners();
+    this.setup = null;
     this.context = null;
     this.authPaused = false;
     this.lastFetchAtMs = 0;
