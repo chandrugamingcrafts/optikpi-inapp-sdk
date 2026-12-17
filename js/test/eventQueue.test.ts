@@ -786,6 +786,44 @@ describe('ShownStore cross-tab sync', () => {
     store.dispose();
   });
 
+  it('schedules flush when a deferred enqueue eventually succeeds', async () => {
+    vi.useFakeTimers();
+    const backing = createMemoryStorage();
+    let lockBusy = true;
+    const lockHeldAt = Date.now();
+    const storage: StorageAdapter = {
+      getItem: (k) => {
+        if (k === 'optikpi_inapp.lock' && lockBusy) return `${lockHeldAt}-busy`;
+        return backing.getItem(k);
+      },
+      setItem: (k, v) => backing.setItem(k, v),
+      removeItem: (k) => backing.removeItem(k)
+    };
+    const fetchMock = vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response(null, { status: 204 }));
+    const client = new PopupClient(fetchMock);
+    const queue = new EventQueue({ storage, debounceMs: 2000 });
+    const click: PopupEvent = {
+      trackingId: 'trk_deferred_flush',
+      type: 'click',
+      at: '2026-10-28T09:20:02.000Z',
+      buttonIndex: 0
+    };
+
+    expect(
+      queue.enqueue(click, ctxPlayer1, {
+        client,
+        context: ctxPlayer1,
+        isEligible: () => true
+      })
+    ).toBe(false);
+
+    lockBusy = false;
+    await vi.advanceTimersByTimeAsync(50);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    vi.useRealTimers();
+  });
+
   it('retries enqueue after the storage mutex is busy instead of writing unlocked', async () => {
     vi.useFakeTimers();
     const backing = createMemoryStorage();
@@ -813,6 +851,34 @@ describe('ShownStore cross-tab sync', () => {
     lockBusy = false;
     await vi.advanceTimersByTimeAsync(50);
     expect(queue.size).toBe(1);
+    vi.useRealTimers();
+  });
+
+  it('retries releaseShown when the storage mutex is busy', async () => {
+    vi.useFakeTimers();
+    const backing = createMemoryStorage();
+    backing.setItem(ShownStore.STORAGE_KEY, JSON.stringify(['pop_release']));
+    let lockBusy = true;
+    const lockHeldAt = Date.now();
+    const storage: StorageAdapter = {
+      getItem: (k) => {
+        if (k === 'optikpi_inapp.lock' && lockBusy) return `${lockHeldAt}-busy`;
+        return backing.getItem(k);
+      },
+      setItem: (k, v) => backing.setItem(k, v),
+      removeItem: (k) => backing.removeItem(k)
+    };
+    const store = new ShownStore(storage);
+    expect(store.has('pop_release')).toBe(true);
+
+    store.releaseShown('pop_release');
+    expect(backing.getItem(ShownStore.STORAGE_KEY) ?? '').toContain('pop_release');
+
+    lockBusy = false;
+    await vi.advanceTimersByTimeAsync(50);
+    expect(backing.getItem(ShownStore.STORAGE_KEY) ?? '').not.toContain('pop_release');
+    expect(store.has('pop_release')).toBe(false);
+    store.dispose();
     vi.useRealTimers();
   });
 

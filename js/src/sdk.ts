@@ -560,26 +560,36 @@ export class OptikpiInAppController {
 
   private trackEvent(event: PopupEvent, ownerContext: RequestContext): void {
     try {
-      const enqueued = this.eventQueue.enqueue(event, {
-        workspaceId: ownerContext.workspaceId,
-        playerId: ownerContext.playerId
-      });
-      if (!enqueued || !this.client || this.authPaused) return;
-
-      // Keep the event's original owner, but authenticate with the active session
-      // for that owner so a mid-popup token refresh does not flush with a stale token.
       const flushContext = this.activeContextForOwner(ownerContext);
-      if (!flushContext) return;
+      const flushHint =
+        this.client && !this.authPaused && flushContext
+          ? {
+              client: this.client,
+              context: flushContext,
+              onAuthFailure: () => {
+                if (this.context === flushContext) {
+                  this.pauseAuthentication();
+                }
+              },
+              isEligible: () => !this.authPaused && this.context === flushContext
+            }
+          : undefined;
+
+      const enqueued = this.eventQueue.enqueue(
+        event,
+        {
+          workspaceId: ownerContext.workspaceId,
+          playerId: ownerContext.playerId
+        },
+        flushHint
+      );
+      if (!enqueued || !flushHint) return;
 
       this.eventQueue.scheduleFlush(
-        this.client,
-        flushContext,
-        () => {
-          if (this.context === flushContext) {
-            this.pauseAuthentication();
-          }
-        },
-        () => !this.authPaused && this.context === flushContext
+        flushHint.client,
+        flushHint.context,
+        flushHint.onAuthFailure,
+        flushHint.isEligible
       );
     } catch (error) {
       // Tracking/persistence failures must not abort URL or custom CTA actions.

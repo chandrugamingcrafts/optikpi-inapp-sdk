@@ -216,6 +216,8 @@ export class ShownStore {
   private cache: Set<string> | null = null;
   /** Claims kept when localStorage cannot persist them. Valid for this tab only. */
   private readonly sessionClaims = new Set<string>();
+  private readonly pendingReleaseIds = new Set<string>();
+  private releaseRetryTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly unsubscribeStorage: () => void;
 
   constructor(storage?: StorageAdapter, deps?: ShownStoreDeps) {
@@ -433,6 +435,13 @@ export class ShownStore {
   /** Drops a claim when the popup will not actually be retained. */
   releaseShown(id: string): void {
     this.sessionClaims.delete(id);
+    if (this.cache) {
+      this.cache.delete(id);
+    }
+    this.persistReleaseShown(id);
+  }
+
+  private persistReleaseShown(id: string): void {
     try {
       withSyncStorageLock(
         this.storage,
@@ -441,14 +450,30 @@ export class ShownStore {
           entries.delete(id);
           this.cache = new Set(this.entryIds(entries));
           this.writeEntries(entries);
+          this.pendingReleaseIds.delete(id);
         },
         () => {
+          this.pendingReleaseIds.add(id);
+          this.scheduleReleaseRetry();
           this.cache = null;
         }
       );
     } catch {
+      this.pendingReleaseIds.add(id);
+      this.scheduleReleaseRetry();
       this.cache = null;
     }
+  }
+
+  private scheduleReleaseRetry(): void {
+    if (this.releaseRetryTimer !== null) return;
+    this.releaseRetryTimer = setTimeout(() => {
+      this.releaseRetryTimer = null;
+      const ids = [...this.pendingReleaseIds];
+      for (const id of ids) {
+        this.persistReleaseShown(id);
+      }
+    }, MUTATION_LOCK_RETRY_DELAY_MS);
   }
 
   markShown(id: string, expiresAt?: Date | null): void {
@@ -500,6 +525,13 @@ export type EventQueueOptions = {
   maxTracked?: number;
 };
 
+export type EnqueueFlushHint = {
+  client: PopupClient;
+  context: RequestContext;
+  onAuthFailure?: () => void;
+  isEligible?: () => boolean;
+};
+
 type FlushRequest = {
   client: PopupClient;
   context: RequestContext;
@@ -526,7 +558,11 @@ export class EventQueue {
   private debounceTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly pendingEnqueueRetries = new Map<
     string,
-    { event: PopupEvent; owner: { workspaceId: string; playerId: string } }
+    {
+      event: PopupEvent;
+      owner: { workspaceId: string; playerId: string };
+      flushHint?: EnqueueFlushHint;
+    }
   >();
   private enqueueRetryTimer: ReturnType<typeof setTimeout> | null = null;
   private flushing: Promise<void> | null = null;
@@ -592,7 +628,8 @@ export class EventQueue {
    */
   enqueue(
     event: PopupEvent,
-    owner: { workspaceId: string; playerId: string }
+    owner: { workspaceId: string; playerId: string },
+    flushHint?: EnqueueFlushHint
   ): boolean {
     const dedupeKey = `${event.trackingId}:${event.type}`;
     this.seq += 1;
@@ -637,7 +674,7 @@ export class EventQueue {
           return false;
         },
         () => {
-          this.scheduleEnqueueRetry(event, owner);
+          this.scheduleEnqueueRetry(event, owner, flushHint);
           return false;
         }
       );
@@ -662,11 +699,15 @@ export class EventQueue {
 
   private scheduleEnqueueRetry(
     event: PopupEvent,
-    owner: { workspaceId: string; playerId: string }
+    owner: { workspaceId: string; playerId: string },
+    flushHint?: EnqueueFlushHint
   ): void {
     const retryKey = this.enqueueRetryKey(event, owner);
-    if (!this.pendingEnqueueRetries.has(retryKey)) {
-      this.pendingEnqueueRetries.set(retryKey, { event, owner });
+    const existing = this.pendingEnqueueRetries.get(retryKey);
+    if (!existing) {
+      this.pendingEnqueueRetries.set(retryKey, { event, owner, flushHint });
+    } else if (flushHint) {
+      existing.flushHint = flushHint;
     }
     if (this.enqueueRetryTimer !== null) return;
     this.enqueueRetryTimer = setTimeout(() => {
@@ -674,7 +715,15 @@ export class EventQueue {
       const pending = [...this.pendingEnqueueRetries.values()];
       this.pendingEnqueueRetries.clear();
       for (const item of pending) {
-        this.enqueue(item.event, item.owner);
+        const enqueued = this.enqueue(item.event, item.owner, item.flushHint);
+        if (enqueued && item.flushHint) {
+          this.scheduleFlush(
+            item.flushHint.client,
+            item.flushHint.context,
+            item.flushHint.onAuthFailure,
+            item.flushHint.isEligible
+          );
+        }
       }
     }, MUTATION_LOCK_RETRY_DELAY_MS);
   }
