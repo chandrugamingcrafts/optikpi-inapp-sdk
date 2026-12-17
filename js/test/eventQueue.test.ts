@@ -804,6 +804,97 @@ describe('ShownStore cross-tab sync', () => {
     store.dispose();
   });
 
+  it('restores keepalive orphans when a mixed keepalive POST fails', async () => {
+    const backing = createMemoryStorage();
+    let lockBusy = false;
+    const lockHeldAt = Date.now();
+    const storage: StorageAdapter = {
+      getItem: (k) => {
+        if (k === 'optikpi_inapp.lock' && lockBusy) return `${lockHeldAt}-busy`;
+        return backing.getItem(k);
+      },
+      setItem: (k, v) => backing.setItem(k, v),
+      removeItem: (k) => backing.removeItem(k)
+    };
+    const queue = new EventQueue({ storage });
+    queue.enqueue(
+      { trackingId: 'trk_imp', type: 'impression', at: '2026-10-28T09:20:01.000Z' },
+      ctxPlayer1
+    );
+
+    lockBusy = true;
+    expect(
+      queue.enqueue(
+        {
+          trackingId: 'trk_click',
+          type: 'click',
+          at: '2026-10-28T09:20:02.000Z',
+          buttonIndex: 0
+        },
+        ctxPlayer1
+      )
+    ).toBe(false);
+    queue.prepareForUnloadFlush();
+
+    let calls = 0;
+    const fetchMock = vi.fn<typeof globalThis.fetch>().mockImplementation(async () => {
+      calls += 1;
+      if (calls === 1) throw new Error('offline');
+      return new Response(null, { status: 204 });
+    });
+    const client = new PopupClient(fetchMock);
+
+    await queue.flush(client, ctxPlayer1, { keepalive: true });
+    await queue.flush(client, ctxPlayer1, { keepalive: true });
+
+    expect(calls).toBe(2);
+    const secondBody = JSON.parse(fetchMock.mock.calls[1]?.[1]?.body as string) as {
+      events: PopupEvent[];
+    };
+    expect(secondBody.events.some((e) => e.type === 'click')).toBe(true);
+  });
+
+  it('retains deferred events for inactive players during prepareForUnloadFlush', async () => {
+    vi.useFakeTimers();
+    const backing = createMemoryStorage();
+    let lockBusy = true;
+    const lockHeldAt = Date.now();
+    const storage: StorageAdapter = {
+      getItem: (k) => {
+        if (k === 'optikpi_inapp.lock' && lockBusy) return `${lockHeldAt}-busy`;
+        return backing.getItem(k);
+      },
+      setItem: (k, v) => backing.setItem(k, v),
+      removeItem: (k) => backing.removeItem(k)
+    };
+    const fetchMock = vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response(null, { status: 204 }));
+    const client = new PopupClient(fetchMock);
+    const queue = new EventQueue({ storage });
+    let eligible = false;
+    const clickP1: PopupEvent = {
+      trackingId: 'trk_p1',
+      type: 'click',
+      at: '2026-10-28T09:20:02.000Z',
+      buttonIndex: 0
+    };
+
+    expect(
+      queue.enqueue(clickP1, ctxPlayer1, {
+        client,
+        owner: { workspaceId: ctxPlayer1.workspaceId, playerId: ctxPlayer1.playerId },
+        resolveContext: () => ctxPlayer1,
+        isEligible: () => eligible
+      })
+    ).toBe(false);
+
+    queue.prepareForUnloadFlush();
+    lockBusy = false;
+    eligible = true;
+    await vi.advanceTimersByTimeAsync(50);
+    expect(queue.size).toBe(1);
+    vi.useRealTimers();
+  });
+
   it('includes deferred enqueue payloads in keepalive flush on unload', async () => {
     const backing = createMemoryStorage();
     let lockBusy = true;

@@ -743,6 +743,16 @@ export class EventQueue {
     return taken;
   }
 
+  private restoreKeepaliveOrphans(context: RequestContext, events: PopupEvent[]): void {
+    for (const event of events) {
+      this.keepaliveOrphanEvents.push({
+        workspaceId: context.workspaceId,
+        playerId: context.playerId,
+        event
+      });
+    }
+  }
+
   private enqueueRetryKey(
     event: PopupEvent,
     owner: { workspaceId: string; playerId: string }
@@ -768,17 +778,26 @@ export class EventQueue {
     } else if (flushHint) {
       existing.flushHint = flushHint;
     }
+    this.ensureEnqueueRetryTimer();
+  }
+
+  private flushPendingEnqueueRetries(): void {
+    const pending = [...this.pendingEnqueueRetries.values()];
+    this.pendingEnqueueRetries.clear();
+    for (const item of pending) {
+      const enqueued = this.enqueue(item.event, item.owner, item.flushHint);
+      if (enqueued && item.flushHint) {
+        this.scheduleFlushAfterEnqueue(item.flushHint);
+      }
+    }
+  }
+
+  private ensureEnqueueRetryTimer(): void {
+    if (this.pendingEnqueueRetries.size === 0) return;
     if (this.enqueueRetryTimer !== null) return;
     this.enqueueRetryTimer = setTimeout(() => {
       this.enqueueRetryTimer = null;
-      const pending = [...this.pendingEnqueueRetries.values()];
-      this.pendingEnqueueRetries.clear();
-      for (const item of pending) {
-        const enqueued = this.enqueue(item.event, item.owner, item.flushHint);
-        if (enqueued && item.flushHint) {
-          this.scheduleFlushAfterEnqueue(item.flushHint);
-        }
-      }
+      this.flushPendingEnqueueRetries();
     }, MUTATION_LOCK_RETRY_DELAY_MS);
   }
 
@@ -798,12 +817,16 @@ export class EventQueue {
       clearTimeout(this.enqueueRetryTimer);
       this.enqueueRetryTimer = null;
     }
-    const pending = [...this.pendingEnqueueRetries.values()];
+    const pendingEntries = [...this.pendingEnqueueRetries.entries()];
     this.pendingEnqueueRetries.clear();
-    for (const item of pending) {
-      if (item.flushHint?.isEligible && !item.flushHint.isEligible()) continue;
+    for (const [key, item] of pendingEntries) {
+      if (item.flushHint?.isEligible && !item.flushHint.isEligible()) {
+        this.pendingEnqueueRetries.set(key, item);
+        continue;
+      }
       this.enqueue(item.event, item.owner, item.flushHint, { onMutexBusy: 'keepaliveOrphan' });
     }
+    this.ensureEnqueueRetryTimer();
   }
 
   scheduleFlush(
@@ -968,6 +991,9 @@ export class EventQueue {
         }
       })
       .catch((error: unknown) => {
+        if (orphanEvents.length > 0) {
+          this.restoreKeepaliveOrphans(context, orphanEvents);
+        }
         for (const id of sentIds) this.handedOffIds.delete(id);
         if (error instanceof PopupHttpError && error.isAuthFailure) {
           if (this.keepaliveAuthIsObsolete(request)) {
@@ -1047,12 +1073,17 @@ export class EventQueue {
           signal: sendAbort.signal
         };
         let payload = batch.map((item) => item.event);
-        if (useKeepalive && start === 0) {
-          payload = [...payload, ...this.takeKeepaliveOrphansFor(context)];
+        const orphansTaken =
+          useKeepalive && start === 0 ? this.takeKeepaliveOrphansFor(context) : [];
+        if (orphansTaken.length > 0) {
+          payload = [...payload, ...orphansTaken];
         }
         try {
           await client.sendEvents(context, payload, sendOptions);
         } catch (error) {
+          if (orphansTaken.length > 0) {
+            this.restoreKeepaliveOrphans(context, orphansTaken);
+          }
           for (const id of sentIds) this.inflightIds.delete(id);
           if (error instanceof PopupHttpError && error.isAuthFailure) {
             logDebug(`event send refused (${error.status}), pausing`);
