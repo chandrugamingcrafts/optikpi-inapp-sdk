@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PopupClient, PopupHttpError } from '../src/client';
-import { EventQueue, ShownStore, type StorageAdapter } from '../src/storage';
+import { EventQueue, ShownStore, type ShownClaimResult, type StorageAdapter } from '../src/storage';
 import type { PopupEvent, RequestContext } from '../src/types';
 
 function createMemoryStorage(): StorageAdapter {
@@ -48,6 +48,39 @@ describe('EventQueue', () => {
     expect(queue.enqueue(imp, ctxPlayer1)).toBe(false);
     expect(queue.enqueue(click, ctxPlayer1)).toBe(true);
     expect(queue.size).toBe(2);
+  });
+
+  it('leaves a failed enqueue retryable when the queue write does not persist', () => {
+    const data = new Map<string, string>();
+    let failQueue = true;
+    const storage: StorageAdapter = {
+      getItem: (k) => data.get(k) ?? null,
+      setItem: (k, v) => {
+        if (failQueue && k === EventQueue.QUEUE_KEY) {
+          throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+        }
+        data.set(k, v);
+      },
+      removeItem: (k) => {
+        data.delete(k);
+      }
+    };
+    const queue = new EventQueue({ storage });
+    const click: PopupEvent = {
+      trackingId: 'trk_click',
+      type: 'click',
+      at: '2026-10-28T09:20:05.000Z',
+      buttonIndex: 0
+    };
+
+    expect(queue.enqueue(click, ctxPlayer1)).toBe(false);
+    expect(queue.size).toBe(0);
+    expect(data.get(EventQueue.TRACKED_KEY) ?? '').not.toContain('trk_click:click');
+
+    failQueue = false;
+    expect(queue.enqueue(click, ctxPlayer1)).toBe(true);
+    expect(queue.size).toBe(1);
+    expect(data.get(EventQueue.TRACKED_KEY)).toContain('trk_click:click');
   });
 
   it('flushes about 2s after the last enqueued event (debounced)', async () => {
@@ -519,8 +552,8 @@ describe('ShownStore cross-tab sync', () => {
     const tabA = new ShownStore(shared);
     const tabB = new ShownStore(shared);
 
-    expect(tabA.claimShown('pop_once')).toBe(true);
-    expect(tabB.claimShown('pop_once')).toBe(false);
+    expect(tabA.claimShown('pop_once')).toBe('won');
+    expect(tabB.claimShown('pop_once')).toBe('lost');
     expect(tabB.has('pop_once')).toBe(true);
 
     tabA.dispose();
@@ -548,7 +581,7 @@ describe('ShownStore cross-tab sync', () => {
     const data = new Map<string, string>();
     let tabB: ShownStore;
     let started = false;
-    let lostClaim: boolean | undefined;
+    let lostClaim: ShownClaimResult | undefined;
     const storage: StorageAdapter = {
       getItem: (k) => data.get(k) ?? null,
       setItem: (k, v) => {
@@ -565,9 +598,9 @@ describe('ShownStore cross-tab sync', () => {
     const tabA = new ShownStore(storage);
     tabB = new ShownStore(storage);
 
-    expect(tabA.claimShown('pop_once')).toBe(true);
-    expect(lostClaim).toBe(false);
-    expect(tabB.claimShown('pop_once')).toBe(false);
+    expect(tabA.claimShown('pop_once')).toBe('won');
+    expect(lostClaim).toBe('contended');
+    expect(tabB.claimShown('pop_once')).toBe('lost');
     const stored = JSON.parse(storage.getItem(ShownStore.STORAGE_KEY)!) as string[];
     expect(stored).toEqual(['pop_once']);
 
@@ -591,7 +624,7 @@ describe('ShownStore cross-tab sync', () => {
     };
     const store = new ShownStore(storage);
 
-    expect(store.claimShown('pop_race')).toBe(false);
+    expect(store.claimShown('pop_race')).toBe('contended');
     expect(storage.getItem(ShownStore.STORAGE_KEY) ?? '').not.toContain('pop_race');
     expect(store.has('pop_race')).toBe(false);
     store.dispose();
@@ -613,14 +646,37 @@ describe('ShownStore cross-tab sync', () => {
     };
     const store = new ShownStore(storage);
 
-    expect(store.claimShown('pop_quota')).toBe(true);
+    expect(store.claimShown('pop_quota')).toBe('won');
     expect(store.has('pop_quota')).toBe(true);
-    expect(store.claimShown('pop_quota')).toBe(false);
+    expect(store.claimShown('pop_quota')).toBe('lost');
     expect(data.has(ShownStore.STORAGE_KEY)).toBe(false);
 
     store.releaseShown('pop_quota');
     expect(store.has('pop_quota')).toBe(false);
-    expect(store.claimShown('pop_quota')).toBe(true);
+    expect(store.claimShown('pop_quota')).toBe('won');
+    store.dispose();
+  });
+
+  it('reports contention when the shared mutex is busy and does not store the id', () => {
+    const data = new Map<string, string>();
+    const storage: StorageAdapter = {
+      getItem: (k) => {
+        if (k === 'optikpi_inapp.lock') return `${Date.now()}-other-tab`;
+        return data.get(k) ?? null;
+      },
+      setItem: (k, v) => {
+        if (k === 'optikpi_inapp.lock') return;
+        data.set(k, v);
+      },
+      removeItem: (k) => {
+        data.delete(k);
+      }
+    };
+    const store = new ShownStore(storage);
+
+    expect(store.claimShown('pop_busy')).toBe('contended');
+    expect(store.has('pop_busy')).toBe(false);
+    expect(data.get(ShownStore.STORAGE_KEY) ?? '').not.toContain('pop_busy');
     store.dispose();
   });
 });

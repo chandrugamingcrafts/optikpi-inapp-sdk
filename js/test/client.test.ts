@@ -980,4 +980,70 @@ describe('PopupClient & fetch lifecycle', () => {
     expect(data.has('optikpi_inapp.shown')).toBe(false);
     sdk.logout();
   });
+
+  it('shows a popup after the storage mutex is released', async () => {
+    vi.useFakeTimers();
+    const data = new Map<string, string>();
+    let locked = true;
+    const storage: StorageAdapter = {
+      getItem: (k) => {
+        if (locked && k === 'optikpi_inapp.lock') return `${Date.now()}-other-tab`;
+        return data.get(k) ?? null;
+      },
+      setItem: (k, v) => {
+        if (locked && k === 'optikpi_inapp.lock') return;
+        data.set(k, v);
+      },
+      removeItem: (k) => {
+        data.delete(k);
+      }
+    };
+    const fetchMock = vi.fn<typeof globalThis.fetch>().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          popups: [
+            {
+              id: 'pop_busy',
+              trackingId: 'trk_busy',
+              createdAt: '2026-10-29T10:00:00Z',
+              expiresAt: '2026-10-29T10:01:00Z',
+              content: { version: 1, layout: 'modal', size: 'md', title: 'Still waiting' }
+            }
+          ],
+          nextCheckAfterSec: 300
+        }),
+        { status: 200 }
+      )
+    );
+
+    const sdk = new OptikpiInAppController({
+      storage,
+      now: () => Date.parse('2026-10-29T10:00:30Z')
+    });
+    try {
+      Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+      await sdk.init({
+        apiKey: 'key',
+        playerToken: makeToken('p1', 'w1'),
+        baseUrl: 'https://dev.optikpi.com/apigw',
+        fetch: fetchMock
+      });
+
+      expect(document.querySelector('[data-optikpi-inapp-host]')).toBeNull();
+      expect(data.get('optikpi_inapp.shown') ?? '').not.toContain('pop_busy');
+
+      locked = false;
+      await vi.advanceTimersByTimeAsync(50);
+
+      const title = document
+        .querySelector('[data-optikpi-inapp-host]')
+        ?.shadowRoot?.querySelector('[data-testid="optikpi-title"]');
+      expect(title?.textContent).toBe('Still waiting');
+      expect(data.get('optikpi_inapp.shown')).toContain('pop_busy');
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    } finally {
+      sdk.logout();
+      vi.useRealTimers();
+    }
+  });
 });

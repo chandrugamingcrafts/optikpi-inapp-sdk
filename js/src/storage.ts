@@ -135,7 +135,10 @@ function subscribeStorageKey(
   return () => globalThis.removeEventListener('storage', handler);
 }
 
-type ClaimOutcome = 'won' | 'lost' | 'unavailable';
+type ClaimOutcome = 'won' | 'lost' | 'contended' | 'unavailable';
+
+/** `contended` means the id is still unclaimed and the caller should retry. */
+export type ShownClaimResult = 'won' | 'lost' | 'contended';
 
 export class ShownStore {
   static readonly STORAGE_KEY = 'optikpi_inapp.shown';
@@ -179,25 +182,31 @@ export class ShownStore {
 
   /**
    * Atomically records `id` if it is not already shown.
-   * Returns true only for the caller that won the claim.
+   * `won` is the caller that may render it. `lost` means the id is already shown.
+   * `contended` means the shared mutex or claim token was busy and the id was not stored,
+   * so the caller should keep the popup and try again.
    * A failed claimant never leaves `id` stored without a winner.
    * If persistence is unavailable, the claim is kept for this session only.
    */
-  claimShown(id: string): boolean {
-    if (this.sessionClaims.has(id)) return false;
+  claimShown(id: string): ShownClaimResult {
+    if (this.sessionClaims.has(id)) return 'lost';
     let outcome: ClaimOutcome;
     try {
       outcome = withSyncStorageLock(
         this.storage,
         () => this.persistClaim(id),
-        () => 'lost'
+        () => 'contended'
       );
     } catch {
       outcome = 'unavailable';
     }
-    if (outcome === 'won') return true;
-    if (outcome === 'unavailable') return this.rememberSessionClaim(id);
-    return false;
+    if (outcome === 'won') return 'won';
+    if (outcome === 'unavailable') {
+      this.rememberSessionClaim(id);
+      return 'won';
+    }
+    if (outcome === 'contended') return 'contended';
+    return 'lost';
   }
 
   /**
@@ -240,7 +249,8 @@ export class ShownStore {
           this.releaseClaim(claimKey, token);
         }
       }
-      return 'lost';
+      // The id was never stored. Another tab still holds the claim, so this is not a loss.
+      return 'contended';
     } catch {
       return 'unavailable';
     }
@@ -294,13 +304,12 @@ export class ShownStore {
   }
 
   /** Session-local win used when storage cannot record the claim. */
-  private rememberSessionClaim(id: string): boolean {
+  private rememberSessionClaim(id: string): void {
     this.sessionClaims.add(id);
     const ids = this.cache ?? new Set(this.readIds());
     ids.add(id);
     this.cache = ids;
     logDebug(`shown claim for ${id} kept in session memory`);
-    return true;
   }
 
   /** Drops a claim when the popup will not actually be retained. */
@@ -411,10 +420,10 @@ export class EventQueue {
     return readJsonArray<unknown>(this.storage, EventQueue.QUEUE_KEY).filter(isValidQueuedRecord);
   }
 
-  private writeQueue(records: QueuedRecord[]): void {
+  private writeQueue(records: QueuedRecord[]): boolean {
     const trimmed =
       records.length > this.maxQueued ? records.slice(records.length - this.maxQueued) : records;
-    writeJsonArray(this.storage, EventQueue.QUEUE_KEY, trimmed);
+    return writeJsonArray(this.storage, EventQueue.QUEUE_KEY, trimmed);
   }
 
   private readTracked(): string[] {
@@ -423,10 +432,10 @@ export class EventQueue {
     );
   }
 
-  private writeTracked(keys: string[]): void {
+  private writeTracked(keys: string[]): boolean {
     const trimmed =
       keys.length > this.maxTracked ? keys.slice(keys.length - this.maxTracked) : keys;
-    writeJsonArray(this.storage, EventQueue.TRACKED_KEY, trimmed);
+    return writeJsonArray(this.storage, EventQueue.TRACKED_KEY, trimmed);
   }
 
   get size(): number {
@@ -465,13 +474,19 @@ export class EventQueue {
             return true;
           }
 
-          this.writeQueue([...queue, record]);
-          this.writeTracked([...tracked, dedupeKey]);
-
-          if (this.readQueue().some((item) => item.id === record.id)) {
-            logDebug(`queued ${event.type} ${event.trackingId}`);
-            return true;
+          if (!this.writeQueue([...queue, record])) {
+            // Leave the dedupe key unset so a later enqueue can retry after storage recovers.
+            logDebug(`enqueue could not persist ${event.type} ${event.trackingId}`);
+            return false;
           }
+
+          if (!this.readQueue().some((item) => item.id === record.id)) {
+            continue;
+          }
+
+          this.writeTracked([...tracked, dedupeKey]);
+          logDebug(`queued ${event.type} ${event.trackingId}`);
+          return true;
         }
         logDebug(`enqueue lost race for ${event.type} ${event.trackingId}`);
         return false;

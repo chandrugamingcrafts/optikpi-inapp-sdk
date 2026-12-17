@@ -19,7 +19,7 @@ export {
 export { readPlayerTokenClaims } from './playerToken';
 export { clampNextCheckAfterSec, PopupClient, PopupHttpError } from './client';
 export { EventQueue, ShownStore, createSafeStorage } from './storage';
-export type { StorageAdapter, EventQueueOptions } from './storage';
+export type { StorageAdapter, EventQueueOptions, ShownClaimResult } from './storage';
 export { renderModalPopup } from './renderer';
 export type { ModalHandle, ModalRenderCallbacks } from './renderer';
 export { SDK_HEADER_VALUE, SDK_VERSION } from './version';

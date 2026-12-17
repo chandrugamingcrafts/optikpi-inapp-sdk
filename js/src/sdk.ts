@@ -36,7 +36,14 @@ export class OptikpiInAppController {
   private activeModal: ModalHandle | null = null;
   /** Popup waiting to be shown once the tab is visible and no modal is open. */
   private pendingPopup: { popup: InAppPopup; context: RequestContext } | null = null;
+  /** Retries a claim that lost the storage mutex before anyone stored the popup id. */
+  private claimRetryTimer: ReturnType<typeof setTimeout> | null = null;
+  private claimRetries = 0;
   private listenersAttached = false;
+
+  private static readonly CLAIM_RETRY_MS = 50;
+  /** Covers the shared mutex TTL so a busy lock does not wait for the next fetch. */
+  private static readonly CLAIM_RETRY_LIMIT = 40;
 
   constructor(deps?: SdkInternalDeps) {
     this.shownStore = new ShownStore(deps?.storage);
@@ -52,6 +59,7 @@ export class OptikpiInAppController {
       void this.flushEvents({ keepalive: true });
     } else if (this.doc.visibilityState === 'visible') {
       // Foreground is an explicit flush point, independent of popup fetch throttle.
+      this.claimRetries = 0;
       void this.flushEvents();
       this.tryPresentPending();
       void this.fetchAndShowIfDue();
@@ -83,6 +91,7 @@ export class OptikpiInAppController {
     }
 
     this.closeActiveModal();
+    this.cancelClaimRetry();
     this.pendingPopup = null;
     this.onAction = options.onAction;
     this.client = new PopupClient(options.fetch);
@@ -142,6 +151,7 @@ export class OptikpiInAppController {
     this.authPaused = false;
     if (playerChanged) {
       this.closeActiveModal();
+      this.cancelClaimRetry();
       this.pendingPopup = null;
       this.lastFetchAtMs = 0;
     }
@@ -153,6 +163,7 @@ export class OptikpiInAppController {
 
   logout(): void {
     this.closeActiveModal();
+    this.cancelClaimRetry();
     this.pendingPopup = null;
     this.eventQueue.cancelScheduledFlush();
     this.detachLifecycleListeners();
@@ -282,7 +293,15 @@ export class OptikpiInAppController {
     }
 
     // Claim before render so a second tab that lost the race never keeps a modal.
-    if (!this.shownStore.claimShown(popup.id)) {
+    const claim = this.shownStore.claimShown(popup.id);
+    if (claim === 'contended') {
+      this.pendingPopup = { popup, context };
+      this.scheduleClaimRetry();
+      logDebug(`popup ${popup.id} deferred; storage busy`);
+      return;
+    }
+    this.cancelClaimRetry();
+    if (claim !== 'won') {
       logDebug(`popup ${popup.id} already claimed`);
       return;
     }
@@ -360,6 +379,27 @@ export class OptikpiInAppController {
       },
       context
     );
+  }
+
+  private scheduleClaimRetry(): void {
+    if (this.claimRetryTimer !== null) return;
+    if (this.claimRetries >= OptikpiInAppController.CLAIM_RETRY_LIMIT) {
+      logDebug('shown-claim retry left pending until the next foreground');
+      return;
+    }
+    this.claimRetryTimer = setTimeout(() => {
+      this.claimRetryTimer = null;
+      this.claimRetries += 1;
+      this.tryPresentPending();
+    }, OptikpiInAppController.CLAIM_RETRY_MS);
+  }
+
+  private cancelClaimRetry(): void {
+    if (this.claimRetryTimer !== null) {
+      clearTimeout(this.claimRetryTimer);
+      this.claimRetryTimer = null;
+    }
+    this.claimRetries = 0;
   }
 
   private tryPresentPending(): void {
