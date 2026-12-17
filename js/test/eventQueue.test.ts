@@ -621,6 +621,24 @@ describe('ShownStore cross-tab sync', () => {
     store.dispose();
   });
 
+  it('does not acquire the mutex while another tab holds an active lock', () => {
+    const backing = createMemoryStorage();
+    backing.setItem('optikpi_inapp.lock', `${Date.now()}-other-tab`);
+    const queue = new EventQueue({ storage: backing });
+    expect(
+      queue.enqueue(
+        {
+          trackingId: 'trk_blocked',
+          type: 'click',
+          at: '2026-10-28T09:20:02.000Z',
+          buttonIndex: 0
+        },
+        ctxPlayer1
+      )
+    ).toBe(false);
+    expect(queue.size).toBe(0);
+  });
+
   it('does not let a busy mutex fall through into a second claim', () => {
     const data = new Map<string, string>();
     let tabB: ShownStore;
@@ -784,6 +802,48 @@ describe('ShownStore cross-tab sync', () => {
     const stored = JSON.parse(shared.getItem(ShownStore.STORAGE_KEY)!) as unknown[];
     expect(stored).toEqual(['forever']);
     store.dispose();
+  });
+
+  it('includes deferred enqueue payloads in keepalive flush on unload', async () => {
+    const backing = createMemoryStorage();
+    let lockBusy = true;
+    const lockHeldAt = Date.now();
+    const storage: StorageAdapter = {
+      getItem: (k) => {
+        if (k === 'optikpi_inapp.lock' && lockBusy) return `${lockHeldAt}-busy`;
+        return backing.getItem(k);
+      },
+      setItem: (k, v) => backing.setItem(k, v),
+      removeItem: (k) => backing.removeItem(k)
+    };
+    const fetchMock = vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response(null, { status: 204 }));
+    const client = new PopupClient(fetchMock);
+    const queue = new EventQueue({ storage });
+    const click: PopupEvent = {
+      trackingId: 'trk_unload',
+      type: 'click',
+      at: '2026-10-28T09:20:02.000Z',
+      buttonIndex: 0
+    };
+
+    expect(
+      queue.enqueue(click, ctxPlayer1, {
+        client,
+        owner: { workspaceId: ctxPlayer1.workspaceId, playerId: ctxPlayer1.playerId },
+        resolveContext: () => ctxPlayer1,
+        isEligible: () => true
+      })
+    ).toBe(false);
+    expect(queue.size).toBe(0);
+
+    queue.prepareForUnloadFlush();
+    await queue.flush(client, ctxPlayer1, { keepalive: true });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const body = JSON.parse(fetchMock.mock.calls[0]?.[1]?.body as string) as {
+      events: PopupEvent[];
+    };
+    expect(body.events.some((e) => e.type === 'click' && e.trackingId === 'trk_unload')).toBe(true);
   });
 
   it('schedules flush when a deferred enqueue eventually succeeds', async () => {

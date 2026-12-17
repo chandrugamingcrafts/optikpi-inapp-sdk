@@ -72,6 +72,34 @@ export class StorageLockBusy extends Error {
   }
 }
 
+let tabMutationDepth = 0;
+let tabMutationToken: string | null = null;
+
+function mutationLockIsExpired(value: string | null): boolean {
+  if (!value) return true;
+  const lockedAt = Number(String(value).split('-', 1)[0]);
+  return !Number.isFinite(lockedAt) || Date.now() - lockedAt >= MUTATION_LOCK_TTL_MS;
+}
+
+/** Acquire only when the lock is missing/expired and still matches the observed snapshot (CAS). */
+function tryAcquireMutationLock(storage: StorageAdapter, token: string): boolean {
+  const observed = storage.getItem(MUTATION_LOCK_KEY);
+  if (!mutationLockIsExpired(observed)) {
+    return false;
+  }
+  if (storage.getItem(MUTATION_LOCK_KEY) !== observed) {
+    return false;
+  }
+  storage.setItem(MUTATION_LOCK_KEY, token);
+  return storage.getItem(MUTATION_LOCK_KEY) === token;
+}
+
+function releaseMutationLock(storage: StorageAdapter, token: string): void {
+  if (storage.getItem(MUTATION_LOCK_KEY) === token) {
+    storage.removeItem(MUTATION_LOCK_KEY);
+  }
+}
+
 /**
  * Best-effort exclusive section for localStorage read-modify-write across tabs.
  * Prefer Web Locks when available (async path); sync callers use a short mutex.
@@ -81,30 +109,33 @@ export class StorageLockBusy extends Error {
  * caller can refuse the mutation rather than racing the lock holder.
  */
 function withSyncStorageLock<T>(storage: StorageAdapter, fn: () => T, onBusy?: () => T): T {
+  if (tabMutationDepth > 0 && tabMutationToken) {
+    return fn();
+  }
+
   const token = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
   let sawBusy = false;
   for (let attempt = 0; attempt < MUTATION_LOCK_ATTEMPTS; attempt++) {
     try {
-      const existing = storage.getItem(MUTATION_LOCK_KEY);
-      if (existing) {
-        const lockedAt = Number(String(existing).split('-', 1)[0]);
-        if (Number.isFinite(lockedAt) && Date.now() - lockedAt < MUTATION_LOCK_TTL_MS) {
-          sawBusy = true;
-          continue;
-        }
+      if (!tryAcquireMutationLock(storage, token)) {
+        sawBusy = true;
+        continue;
       }
-      storage.setItem(MUTATION_LOCK_KEY, token);
       if (storage.getItem(MUTATION_LOCK_KEY) !== token) {
         sawBusy = true;
         continue;
       }
+      tabMutationDepth += 1;
+      tabMutationToken = token;
       try {
         return fn();
       } finally {
+        tabMutationDepth -= 1;
+        if (tabMutationDepth === 0) {
+          tabMutationToken = null;
+        }
         try {
-          if (storage.getItem(MUTATION_LOCK_KEY) === token) {
-            storage.removeItem(MUTATION_LOCK_KEY);
-          }
+          releaseMutationLock(storage, token);
         } catch {
           // Unlock best-effort; persistence helpers already tolerate write failures.
         }
@@ -575,6 +606,12 @@ export class EventQueue {
   private readonly handedOffIds = new Set<string>();
   /** Set when an unload flush arrives so later batches of the in-flight pass use keepalive. */
   private preferKeepalive = false;
+  /** Events not yet persisted when unload arrives; sent on the next keepalive flush. */
+  private keepaliveOrphanEvents: Array<{
+    workspaceId: string;
+    playerId: string;
+    event: PopupEvent;
+  }> = [];
   private seq = 0;
 
   constructor(options?: EventQueueOptions) {
@@ -630,7 +667,8 @@ export class EventQueue {
   enqueue(
     event: PopupEvent,
     owner: { workspaceId: string; playerId: string },
-    flushHint?: EnqueueFlushHint
+    flushHint?: EnqueueFlushHint,
+    options?: { onMutexBusy?: 'retry' | 'keepaliveOrphan' }
   ): boolean {
     const dedupeKey = `${event.trackingId}:${event.type}`;
     this.seq += 1;
@@ -675,6 +713,14 @@ export class EventQueue {
           return false;
         },
         () => {
+          if (options?.onMutexBusy === 'keepaliveOrphan') {
+            this.keepaliveOrphanEvents.push({
+              workspaceId: owner.workspaceId,
+              playerId: owner.playerId,
+              event
+            });
+            return false;
+          }
           this.scheduleEnqueueRetry(event, owner, flushHint);
           return false;
         }
@@ -683,6 +729,18 @@ export class EventQueue {
       // Persistence must not throw into popup click/dismiss handlers.
       return false;
     }
+  }
+
+  private takeKeepaliveOrphansFor(context: RequestContext): PopupEvent[] {
+    const taken: PopupEvent[] = [];
+    this.keepaliveOrphanEvents = this.keepaliveOrphanEvents.filter((item) => {
+      if (item.workspaceId === context.workspaceId && item.playerId === context.playerId) {
+        taken.push(item.event);
+        return false;
+      }
+      return true;
+    });
+    return taken;
   }
 
   private enqueueRetryKey(
@@ -729,6 +787,23 @@ export class EventQueue {
     const context = hint.resolveContext();
     if (!context) return;
     this.scheduleFlush(hint.client, context, hint.onAuthFailure, hint.isEligible);
+  }
+
+  /**
+   * Persists deferred enqueue retries before unload and stages any still-blocked events
+   * for inclusion in the next keepalive flush.
+   */
+  prepareForUnloadFlush(): void {
+    if (this.enqueueRetryTimer !== null) {
+      clearTimeout(this.enqueueRetryTimer);
+      this.enqueueRetryTimer = null;
+    }
+    const pending = [...this.pendingEnqueueRetries.values()];
+    this.pendingEnqueueRetries.clear();
+    for (const item of pending) {
+      if (item.flushHint?.isEligible && !item.flushHint.isEligible()) continue;
+      this.enqueue(item.event, item.owner, item.flushHint, { onMutexBusy: 'keepaliveOrphan' });
+    }
   }
 
   scheduleFlush(
@@ -865,13 +940,18 @@ export class EventQueue {
    */
   private dispatchKeepaliveRemainder(request: FlushRequest): void {
     const { client, context } = request;
+    const orphanEvents = this.takeKeepaliveOrphansFor(context);
     const extras = this.readQueue().filter(
       (item) =>
         item.workspaceId === context.workspaceId &&
         item.playerId === context.playerId &&
         !this.inflightIds.has(item.id)
     );
-    if (extras.length === 0) return;
+    const events = [
+      ...extras.slice(0, this.batchSize).map((item) => item.event),
+      ...orphanEvents
+    ];
+    if (events.length === 0) return;
     const batch = extras.slice(0, this.batchSize);
     for (const item of batch) {
       this.inflightIds.add(item.id);
@@ -879,11 +959,7 @@ export class EventQueue {
     }
     const sentIds = new Set(batch.map((item) => item.id));
     void client
-      .sendEvents(
-        context,
-        batch.map((item) => item.event),
-        { keepalive: true }
-      )
+      .sendEvents(context, events, { keepalive: true })
       .then(() => {
         try {
           withSyncStorageLock(this.storage, () => this.commitQueueWithoutSentIds(sentIds));
@@ -919,12 +995,42 @@ export class EventQueue {
       (item) =>
         item.workspaceId === context.workspaceId && item.playerId === context.playerId
     );
+    const useKeepalive = this.preferKeepalive || options?.keepalive === true;
 
     const sendAbort = new AbortController();
     this.inflightSendAbort = sendAbort;
     this.inflightContext = context;
 
     try {
+      if (matching.length === 0 && useKeepalive) {
+        const orphanEvents = this.takeKeepaliveOrphansFor(context);
+        if (orphanEvents.length > 0) {
+          if (isEligible && !isEligible()) return;
+          const sendOptions = {
+            ...(options ?? {}),
+            keepalive: true,
+            signal: sendAbort.signal
+          };
+          try {
+            await client.sendEvents(context, orphanEvents, sendOptions);
+          } catch (error) {
+            this.keepaliveOrphanEvents.push(
+              ...orphanEvents.map((event) => ({
+                workspaceId: context.workspaceId,
+                playerId: context.playerId,
+                event
+              }))
+            );
+            if (error instanceof PopupHttpError && error.isAuthFailure) {
+              logDebug(`event send refused (${error.status}), pausing`);
+              throw error;
+            }
+            logDebug('event send failed, will retry later', error);
+          }
+        }
+        return;
+      }
+
       for (let start = 0; start < matching.length; start += this.batchSize) {
         if (isEligible && !isEligible()) {
           logDebug('event flush stopped between batches: session no longer eligible');
@@ -937,15 +1043,15 @@ export class EventQueue {
         for (const item of batch) this.inflightIds.add(item.id);
         const sentIds = new Set(batch.map((item) => item.id));
         const sendOptions = {
-          ...(this.preferKeepalive ? { ...options, keepalive: true } : options),
+          ...(useKeepalive ? { ...options, keepalive: true } : options),
           signal: sendAbort.signal
         };
+        let payload = batch.map((item) => item.event);
+        if (useKeepalive && start === 0) {
+          payload = [...payload, ...this.takeKeepaliveOrphansFor(context)];
+        }
         try {
-          await client.sendEvents(
-            context,
-            batch.map((item) => item.event),
-            sendOptions
-          );
+          await client.sendEvents(context, payload, sendOptions);
         } catch (error) {
           for (const id of sentIds) this.inflightIds.delete(id);
           if (error instanceof PopupHttpError && error.isAuthFailure) {
