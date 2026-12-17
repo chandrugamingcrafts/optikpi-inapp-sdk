@@ -223,6 +223,48 @@ describe('Modal renderer (Shadow DOM)', () => {
     sdk.logout();
   });
 
+  it('wraps long title and body and keeps them visible inside a scrollable content region', () => {
+    const longTitle =
+      'Your headline here with enough words to wrap across multiple lines in a narrow modal';
+    const longBody =
+      'Join the gaming action this weekend! Explore the latest games, discover exciting challenges and check out special events. Open the lobby to see what is new and experience live action at your own pace.';
+
+    const content = parsePopupContent({
+      version: 1,
+      layout: 'modal',
+      size: 'md',
+      title: longTitle,
+      body: longBody,
+      webContentLevel: 3,
+      buttons: [{ label: 'Go', style: 'primary', action: { type: 'dismiss' } }]
+    })!;
+    const resolved = resolveWebPopup(content);
+    const handle = renderModalPopup(resolved, {
+      onButtonClick: vi.fn(),
+      onImageTap: vi.fn(),
+      onDismiss: vi.fn()
+    });
+
+    const titleEl = handle.shadowRoot.querySelector<HTMLElement>('[data-testid="optikpi-title"]');
+    const bodyEl = handle.shadowRoot.querySelector<HTMLElement>('[data-testid="optikpi-body"]');
+    const contentEl = handle.shadowRoot.querySelector<HTMLElement>('[data-testid="optikpi-content"]');
+
+    expect(titleEl?.textContent).toBe(longTitle);
+    expect(bodyEl?.textContent).toBe(longBody);
+    expect(contentEl?.className).toContain('optikpi-content');
+
+    const styleText = handle.shadowRoot.querySelector('style')?.textContent ?? '';
+    expect(styleText).toContain('overflow-wrap: break-word');
+    expect(styleText).toContain('white-space: pre-wrap');
+    expect(styleText).toContain('overflow-y: auto');
+    expect(styleText).toContain('min-height: 0');
+
+    const inner = handle.shadowRoot.querySelector('.optikpi-content-inner--bottom');
+    expect(inner).not.toBeNull();
+
+    handle.destroy();
+  });
+
   it('clamps modal minHeight to the available viewport', () => {
     const content = parsePopupContent({
       version: 1,

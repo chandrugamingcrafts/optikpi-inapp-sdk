@@ -115,6 +115,7 @@ const SHADOW_STYLES = `
   position: relative;
   display: flex;
   flex-direction: column;
+  min-height: 0;
   overflow: hidden;
   max-width: calc(100vw - 32px);
   max-height: calc(100vh - 32px);
@@ -167,24 +168,44 @@ const SHADOW_STYLES = `
   display: flex;
   flex: 1;
   flex-direction: column;
+  min-height: 0;
   padding: 40px 20px 20px;
   overflow-y: auto;
+  overscroll-behavior: contain;
   pointer-events: none;
 }
 .optikpi-content-inner {
   pointer-events: auto;
+}
+.optikpi-content-inner--center {
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+.optikpi-content-inner--bottom {
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
 }
 .optikpi-title {
   margin: 0;
   font-size: 16px;
   font-weight: 600;
   line-height: 1.35;
+  overflow-wrap: break-word;
+  word-break: break-word;
+  white-space: pre-wrap;
 }
 .optikpi-body {
   margin: 6px 0 0;
   font-size: 14px;
   line-height: 1.5;
   opacity: 0.85;
+  overflow-wrap: break-word;
+  word-break: break-word;
+  white-space: pre-wrap;
 }
 .optikpi-buttons {
   margin-top: 16px;
@@ -394,7 +415,12 @@ export function renderModalPopup(
     popup.contentLevel === 1 ? 'flex-start' : popup.contentLevel === 2 ? 'center' : 'flex-end';
 
   const contentInner = doc.createElement('div');
-  contentInner.className = 'optikpi-content-inner';
+  contentInner.className =
+    popup.contentLevel === 2
+      ? 'optikpi-content-inner optikpi-content-inner--center'
+      : popup.contentLevel === 3
+        ? 'optikpi-content-inner optikpi-content-inner--bottom'
+        : 'optikpi-content-inner';
 
   if (popup.title) {
     const titleEl = doc.createElement('h2');
