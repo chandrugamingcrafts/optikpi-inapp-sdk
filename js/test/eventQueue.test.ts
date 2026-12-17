@@ -310,6 +310,111 @@ describe('EventQueue', () => {
     await pending;
   });
 
+  it('surfaces a keepalive remainder 401 after the overlapped post succeeds', async () => {
+    const storage = createMemoryStorage();
+    const queue = new EventQueue({ storage });
+    queue.enqueue(
+      { trackingId: 'trk_inflight', type: 'impression', at: '2026-10-28T09:20:01.000Z' },
+      ctxPlayer1
+    );
+
+    let resolveFirst!: (value: Response) => void;
+    const firstResponse = new Promise<Response>((resolve) => {
+      resolveFirst = resolve;
+    });
+    let resolveRemainder!: (value: Response) => void;
+    const remainderResponse = new Promise<Response>((resolve) => {
+      resolveRemainder = resolve;
+    });
+    let calls = 0;
+    const fetchMock = vi.fn<typeof globalThis.fetch>().mockImplementation(() => {
+      calls += 1;
+      if (calls === 1) return firstResponse;
+      if (calls === 2) return remainderResponse;
+      return Promise.resolve(new Response(null, { status: 204 }));
+    });
+    const client = new PopupClient(fetchMock);
+    let eligible = true;
+    const onAuth = () => {
+      eligible = false;
+    };
+
+    const pending = queue.flush(client, ctxPlayer1, undefined, () => eligible, onAuth);
+    queue.enqueue(
+      { trackingId: 'trk_click', type: 'click', at: '2026-10-28T09:20:02.000Z', buttonIndex: 0 },
+      ctxPlayer1
+    );
+    const overlap = queue.flush(client, ctxPlayer1, { keepalive: true }, () => eligible, onAuth);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    resolveFirst(new Response(null, { status: 204 }));
+    await pending;
+    await overlap;
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(eligible).toBe(true);
+
+    resolveRemainder(new Response('', { status: 403 }));
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(eligible).toBe(false);
+    expect(queue.size).toBe(1);
+    await queue.flush(client, ctxPlayer1, undefined, () => eligible, onAuth);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('ignores a keepalive remainder auth failure once a replacement token is pending', async () => {
+    const storage = createMemoryStorage();
+    const queue = new EventQueue({ storage });
+    queue.enqueue(
+      { trackingId: 'trk_inflight', type: 'impression', at: '2026-10-28T09:20:01.000Z' },
+      ctxPlayer1
+    );
+
+    let resolveFirst!: (value: Response) => void;
+    const firstResponse = new Promise<Response>((resolve) => {
+      resolveFirst = resolve;
+    });
+    let resolveRemainder!: (value: Response) => void;
+    const remainderResponse = new Promise<Response>((resolve) => {
+      resolveRemainder = resolve;
+    });
+    const tokens: string[] = [];
+    const fetchMock = vi.fn<typeof globalThis.fetch>().mockImplementation((_url, init) => {
+      const headers = init?.headers as Record<string, string>;
+      tokens.push(headers['x-player-token']!);
+      if (tokens.length === 1) return firstResponse;
+      if (tokens.length === 2) return remainderResponse;
+      return Promise.resolve(new Response(null, { status: 204 }));
+    });
+    const client = new PopupClient(fetchMock);
+    const failures: number[] = [];
+    const onAuth = (error: PopupHttpError) => {
+      failures.push(error.status);
+    };
+
+    const pending = queue.flush(client, ctxPlayer1, undefined, undefined, onAuth);
+    queue.enqueue(
+      { trackingId: 'trk_click', type: 'click', at: '2026-10-28T09:20:02.000Z', buttonIndex: 0 },
+      ctxPlayer1
+    );
+    const overlap = queue.flush(client, ctxPlayer1, { keepalive: true }, undefined, onAuth);
+    const refreshed = { ...ctxPlayer1, playerToken: 'tok1-refreshed' };
+    const replacement = queue.flush(client, refreshed, undefined, undefined, onAuth);
+
+    resolveRemainder(new Response('', { status: 403 }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(failures).toEqual([]);
+
+    resolveFirst(new Response(null, { status: 204 }));
+    await pending;
+    await overlap;
+    await replacement;
+
+    expect(failures).toEqual([]);
+    expect(tokens).toEqual(['tok1', 'tok1', 'tok1-refreshed']);
+    expect(queue.size).toBe(0);
+  });
+
   it('retries with a pending flush that replaces the player token', async () => {
     const storage = createMemoryStorage();
     const queue = new EventQueue({ storage });
@@ -436,6 +541,86 @@ describe('ShownStore cross-tab sync', () => {
     );
 
     expect(store.has('from_other_tab')).toBe(true);
+    store.dispose();
+  });
+
+  it('does not let a busy mutex fall through into a second claim', () => {
+    const data = new Map<string, string>();
+    let tabB: ShownStore;
+    let started = false;
+    let lostClaim: boolean | undefined;
+    const storage: StorageAdapter = {
+      getItem: (k) => data.get(k) ?? null,
+      setItem: (k, v) => {
+        data.set(k, v);
+        if (!started && k === `${ShownStore.STORAGE_KEY}.claim`) {
+          started = true;
+          lostClaim = tabB.claimShown('pop_once');
+        }
+      },
+      removeItem: (k) => {
+        data.delete(k);
+      }
+    };
+    const tabA = new ShownStore(storage);
+    tabB = new ShownStore(storage);
+
+    expect(tabA.claimShown('pop_once')).toBe(true);
+    expect(lostClaim).toBe(false);
+    expect(tabB.claimShown('pop_once')).toBe(false);
+    const stored = JSON.parse(storage.getItem(ShownStore.STORAGE_KEY)!) as string[];
+    expect(stored).toEqual(['pop_once']);
+
+    tabA.dispose();
+    tabB.dispose();
+  });
+
+  it('rolls back a shown id when the claim is lost before commit', () => {
+    const data = new Map<string, string>();
+    const storage: StorageAdapter = {
+      getItem: (k) => data.get(k) ?? null,
+      setItem: (k, v) => {
+        if (k === ShownStore.STORAGE_KEY) {
+          data.set(`${ShownStore.STORAGE_KEY}.claim`, `${Date.now()}-intruder`);
+        }
+        data.set(k, v);
+      },
+      removeItem: (k) => {
+        data.delete(k);
+      }
+    };
+    const store = new ShownStore(storage);
+
+    expect(store.claimShown('pop_race')).toBe(false);
+    expect(storage.getItem(ShownStore.STORAGE_KEY) ?? '').not.toContain('pop_race');
+    expect(store.has('pop_race')).toBe(false);
+    store.dispose();
+  });
+
+  it('keeps a session claim when persisting the shown id fails', () => {
+    const data = new Map<string, string>();
+    const storage: StorageAdapter = {
+      getItem: (k) => data.get(k) ?? null,
+      setItem: (k, v) => {
+        if (k === ShownStore.STORAGE_KEY) {
+          throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+        }
+        data.set(k, v);
+      },
+      removeItem: (k) => {
+        data.delete(k);
+      }
+    };
+    const store = new ShownStore(storage);
+
+    expect(store.claimShown('pop_quota')).toBe(true);
+    expect(store.has('pop_quota')).toBe(true);
+    expect(store.claimShown('pop_quota')).toBe(false);
+    expect(data.has(ShownStore.STORAGE_KEY)).toBe(false);
+
+    store.releaseShown('pop_quota');
+    expect(store.has('pop_quota')).toBe(false);
+    expect(store.claimShown('pop_quota')).toBe(true);
     store.dispose();
   });
 });

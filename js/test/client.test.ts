@@ -758,4 +758,226 @@ describe('PopupClient & fetch lifecycle', () => {
     ]);
     sdk.logout();
   });
+
+  it('pauses when a keepalive remainder is refused after the overlapped post succeeds', async () => {
+    vi.useFakeTimers();
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let nowMs = 1_000_000;
+    const storage = createMemoryStorage();
+    let popupGets = 0;
+    let eventPosts = 0;
+    let resolveImpression!: (value: Response) => void;
+    const impressionPost = new Promise<Response>((resolve) => {
+      resolveImpression = resolve;
+    });
+    let resolveRemainder!: (value: Response) => void;
+    const remainderPost = new Promise<Response>((resolve) => {
+      resolveRemainder = resolve;
+    });
+
+    const fetchMock = vi.fn<typeof globalThis.fetch>().mockImplementation((url) => {
+      const urlStr = String(url);
+      if (urlStr.endsWith('/v1/inapp/popups')) {
+        popupGets += 1;
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              popups: [
+                {
+                  id: 'pop_keep',
+                  trackingId: 'trk_keep',
+                  createdAt: '2026-10-29T10:00:00Z',
+                  content: {
+                    version: 1,
+                    layout: 'modal',
+                    size: 'md',
+                    title: 'Keepalive',
+                    buttons: [{ label: 'Go', style: 'primary', action: { type: 'dismiss' } }]
+                  }
+                }
+              ],
+              nextCheckAfterSec: 60
+            }),
+            { status: 200 }
+          )
+        );
+      }
+      eventPosts += 1;
+      if (eventPosts === 1) return impressionPost;
+      if (eventPosts === 2) return remainderPost;
+      return Promise.resolve(new Response(null, { status: 204 }));
+    });
+
+    const sdk = new OptikpiInAppController({ storage, now: () => nowMs });
+    try {
+      Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+      await sdk.init({
+        apiKey: 'key',
+        playerToken: makeToken('p1', 'w1'),
+        baseUrl: 'https://dev.optikpi.com/apigw',
+        fetch: fetchMock
+      });
+
+      await vi.advanceTimersByTimeAsync(2100);
+      expect(eventPosts).toBe(1);
+
+      document
+        .querySelector('[data-optikpi-inapp-host]')!
+        .shadowRoot!.querySelector<HTMLButtonElement>('[data-testid="optikpi-button-0"]')!
+        .click();
+      window.dispatchEvent(new Event('pagehide'));
+      expect(eventPosts).toBe(2);
+      const lastCall = fetchMock.mock.calls[fetchMock.mock.calls.length - 1];
+      expect(lastCall?.[1]?.keepalive).toBe(true);
+
+      resolveImpression(new Response(null, { status: 204 }));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(eventPosts).toBe(2);
+
+      resolveRemainder(new Response('', { status: 403 }));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(warnSpy.mock.calls.some((args) => String(args[0]).includes('403'))).toBe(true);
+
+      nowMs += 120_000;
+      document.dispatchEvent(new Event('visibilitychange'));
+      await vi.advanceTimersByTimeAsync(2500);
+      expect(eventPosts).toBe(2);
+      expect(popupGets).toBe(1);
+    } finally {
+      sdk.logout();
+      vi.useRealTimers();
+    }
+  });
+
+  it('ignores a keepalive remainder refusal after the player token is replaced', async () => {
+    vi.useFakeTimers();
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const storage = createMemoryStorage();
+    const oldToken = makeToken('p1', 'w1', 9999999999);
+    const newToken = makeToken('p1', 'w1', 9999999998);
+    let popupGets = 0;
+    const eventTokens: string[] = [];
+    let resolveImpression!: (value: Response) => void;
+    const impressionPost = new Promise<Response>((resolve) => {
+      resolveImpression = resolve;
+    });
+    let resolveRemainder!: (value: Response) => void;
+    const remainderPost = new Promise<Response>((resolve) => {
+      resolveRemainder = resolve;
+    });
+
+    const fetchMock = vi.fn<typeof globalThis.fetch>().mockImplementation((url, init) => {
+      const urlStr = String(url);
+      if (urlStr.endsWith('/v1/inapp/popups')) {
+        popupGets += 1;
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              popups: [
+                {
+                  id: 'pop_replace',
+                  trackingId: 'trk_replace',
+                  createdAt: '2026-10-29T10:00:00Z',
+                  content: {
+                    version: 1,
+                    layout: 'modal',
+                    size: 'md',
+                    title: 'Replace',
+                    buttons: [{ label: 'Go', style: 'primary', action: { type: 'dismiss' } }]
+                  }
+                }
+              ],
+              nextCheckAfterSec: 60
+            }),
+            { status: 200 }
+          )
+        );
+      }
+      const headers = init?.headers as Record<string, string>;
+      eventTokens.push(headers['x-player-token']!);
+      if (eventTokens.length === 1) return impressionPost;
+      if (eventTokens.length === 2) return remainderPost;
+      return Promise.resolve(new Response(null, { status: 204 }));
+    });
+
+    const sdk = new OptikpiInAppController({ storage });
+    try {
+      Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+      await sdk.init({
+        apiKey: 'key',
+        playerToken: oldToken,
+        baseUrl: 'https://dev.optikpi.com/apigw',
+        fetch: fetchMock
+      });
+
+      await vi.advanceTimersByTimeAsync(2100);
+      document
+        .querySelector('[data-optikpi-inapp-host]')!
+        .shadowRoot!.querySelector<HTMLButtonElement>('[data-testid="optikpi-button-0"]')!
+        .click();
+      window.dispatchEvent(new Event('pagehide'));
+      expect(eventTokens).toHaveLength(2);
+
+      const refresh = sdk.setPlayerToken(newToken);
+      resolveRemainder(new Response('', { status: 403 }));
+      await vi.advanceTimersByTimeAsync(0);
+      resolveImpression(new Response(null, { status: 204 }));
+      await refresh;
+
+      expect(warnSpy).not.toHaveBeenCalled();
+      expect(eventTokens).toEqual([oldToken, oldToken, newToken]);
+      expect(popupGets).toBe(2);
+    } finally {
+      sdk.logout();
+      vi.useRealTimers();
+    }
+  });
+
+  it('still shows a popup when persisting the shown claim fails', async () => {
+    const data = new Map<string, string>();
+    const storage: StorageAdapter = {
+      getItem: (k) => data.get(k) ?? null,
+      setItem: (k, v) => {
+        if (k === 'optikpi_inapp.shown') {
+          throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+        }
+        data.set(k, v);
+      },
+      removeItem: (k) => {
+        data.delete(k);
+      }
+    };
+    const fetchMock = vi.fn<typeof globalThis.fetch>().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          popups: [
+            {
+              id: 'pop_quota',
+              trackingId: 'trk_quota',
+              createdAt: '2026-10-29T10:00:00Z',
+              content: { version: 1, layout: 'modal', size: 'md', title: 'Still here' }
+            }
+          ],
+          nextCheckAfterSec: 60
+        }),
+        { status: 200 }
+      )
+    );
+
+    Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+    const sdk = new OptikpiInAppController({ storage });
+    await sdk.init({
+      apiKey: 'key',
+      playerToken: makeToken('p1', 'w1'),
+      baseUrl: 'https://dev.optikpi.com/apigw',
+      fetch: fetchMock
+    });
+
+    const title = document
+      .querySelector('[data-optikpi-inapp-host]')
+      ?.shadowRoot?.querySelector('[data-testid="optikpi-title"]');
+    expect(title?.textContent).toBe('Still here');
+    expect(data.has('optikpi_inapp.shown')).toBe(false);
+    sdk.logout();
+  });
 });

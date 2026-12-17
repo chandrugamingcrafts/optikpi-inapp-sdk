@@ -50,11 +50,13 @@ function readJsonArray<T>(storage: StorageAdapter, key: string): T[] {
   }
 }
 
-function writeJsonArray(storage: StorageAdapter, key: string, items: unknown[]): void {
+function writeJsonArray(storage: StorageAdapter, key: string, items: unknown[]): boolean {
   try {
     storage.setItem(key, JSON.stringify(items));
+    return true;
   } catch {
-    // Ignore storage quota or serialization errors.
+    // Quota or SecurityError: caller decides whether the mutation can continue.
+    return false;
   }
 }
 
@@ -67,20 +69,27 @@ const MUTATION_LOCK_ATTEMPTS = 40;
  * Prefer Web Locks when available (async path); sync callers use a short mutex.
  * Lock I/O failures (quota / SecurityError) fall through to an unlocked mutation so
  * tracking never aborts CTA handlers that call enqueue/markShown.
+ * When the mutex stays busy for the whole spin, `onBusy` runs instead of `fn` so a
+ * caller can refuse the mutation rather than racing the lock holder.
  */
-function withSyncStorageLock<T>(storage: StorageAdapter, fn: () => T): T {
+function withSyncStorageLock<T>(storage: StorageAdapter, fn: () => T, onBusy?: () => T): T {
   const token = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+  let sawBusy = false;
   for (let attempt = 0; attempt < MUTATION_LOCK_ATTEMPTS; attempt++) {
     try {
       const existing = storage.getItem(MUTATION_LOCK_KEY);
       if (existing) {
         const lockedAt = Number(String(existing).split('-', 1)[0]);
         if (Number.isFinite(lockedAt) && Date.now() - lockedAt < MUTATION_LOCK_TTL_MS) {
+          sawBusy = true;
           continue;
         }
       }
       storage.setItem(MUTATION_LOCK_KEY, token);
-      if (storage.getItem(MUTATION_LOCK_KEY) !== token) continue;
+      if (storage.getItem(MUTATION_LOCK_KEY) !== token) {
+        sawBusy = true;
+        continue;
+      }
       try {
         return fn();
       } finally {
@@ -94,9 +103,10 @@ function withSyncStorageLock<T>(storage: StorageAdapter, fn: () => T): T {
       }
     } catch {
       // Mutex unavailable — continue without exclusive locking.
-      break;
+      return fn();
     }
   }
+  if (sawBusy && onBusy) return onBusy();
   return fn();
 }
 
@@ -125,12 +135,16 @@ function subscribeStorageKey(
   return () => globalThis.removeEventListener('storage', handler);
 }
 
+type ClaimOutcome = 'won' | 'lost' | 'unavailable';
+
 export class ShownStore {
   static readonly STORAGE_KEY = 'optikpi_inapp.shown';
   static readonly MAX_IDS = 500;
 
   private readonly storage: StorageAdapter;
   private cache: Set<string> | null = null;
+  /** Claims kept when localStorage cannot persist them. Valid for this tab only. */
+  private readonly sessionClaims = new Set<string>();
   private readonly unsubscribeStorage: () => void;
 
   constructor(storage?: StorageAdapter) {
@@ -158,6 +172,7 @@ export class ShownStore {
   }
 
   has(id: string): boolean {
+    if (this.sessionClaims.has(id)) return true;
     // Reload so another tab's markShown() is visible before we select a popup.
     return this.loadFresh().has(id);
   }
@@ -165,43 +180,132 @@ export class ShownStore {
   /**
    * Atomically records `id` if it is not already shown.
    * Returns true only for the caller that won the claim.
+   * A failed claimant never leaves `id` stored without a winner.
+   * If persistence is unavailable, the claim is kept for this session only.
    */
   claimShown(id: string): boolean {
+    if (this.sessionClaims.has(id)) return false;
+    let outcome: ClaimOutcome;
+    try {
+      outcome = withSyncStorageLock(
+        this.storage,
+        () => this.persistClaim(id),
+        () => 'lost'
+      );
+    } catch {
+      outcome = 'unavailable';
+    }
+    if (outcome === 'won') return true;
+    if (outcome === 'unavailable') return this.rememberSessionClaim(id);
+    return false;
+  }
+
+  /**
+   * Commits `id` only while this caller still holds the claim token.
+   * Losing the token rolls the write back so a failed claimant cannot consume the popup.
+   */
+  private persistClaim(id: string): ClaimOutcome {
     const token = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
     const claimKey = `${ShownStore.STORAGE_KEY}.claim`;
     try {
-      return withSyncStorageLock(this.storage, () => {
-        for (let attempt = 0; attempt < 8; attempt++) {
-          const ids = this.readIds();
-          if (ids.includes(id)) {
-            this.cache = new Set(ids);
-            return false;
-          }
-          this.storage.setItem(claimKey, token);
-          if (this.storage.getItem(claimKey) !== token) continue;
+      for (let attempt = 0; attempt < 8; attempt++) {
+        const ids = this.readIds();
+        if (ids.includes(id)) {
+          this.cache = new Set(ids);
+          return 'lost';
+        }
+        if (!this.tryAcquireClaim(claimKey, token)) continue;
+        try {
           const latest = this.readIds();
           if (latest.includes(id)) {
             this.cache = new Set(latest);
-            return false;
+            return 'lost';
           }
           const next = [...latest, id];
           const trimmed =
             next.length > ShownStore.MAX_IDS ? next.slice(next.length - ShownStore.MAX_IDS) : next;
-          writeJsonArray(this.storage, ShownStore.STORAGE_KEY, trimmed);
-          if (this.storage.getItem(claimKey) !== token) continue;
+          const previous = this.storage.getItem(ShownStore.STORAGE_KEY);
+          if (!writeJsonArray(this.storage, ShownStore.STORAGE_KEY, trimmed)) {
+            return 'unavailable';
+          }
+          if (this.storage.getItem(claimKey) !== token) {
+            const undo = this.undoUncommittedShownWrite(id, previous, trimmed);
+            if (undo === 'retry') continue;
+            return undo;
+          }
           const verify = this.readIds();
           this.cache = new Set(verify);
-          return verify.includes(id);
+          if (verify.includes(id)) return 'won';
+        } finally {
+          this.releaseClaim(claimKey, token);
         }
-        return false;
-      });
+      }
+      return 'lost';
     } catch {
-      return false;
+      return 'unavailable';
     }
+  }
+
+  private tryAcquireClaim(claimKey: string, token: string): boolean {
+    const existing = this.storage.getItem(claimKey);
+    if (this.claimHeldByOther(existing, token)) return false;
+    this.storage.setItem(claimKey, token);
+    return this.storage.getItem(claimKey) === token;
+  }
+
+  private claimHeldByOther(existing: string | null, token: string): boolean {
+    if (!existing || existing === token) return false;
+    const lockedAt = Number(String(existing).split('-', 1)[0]);
+    return Number.isFinite(lockedAt) && Date.now() - lockedAt < MUTATION_LOCK_TTL_MS;
+  }
+
+  private releaseClaim(claimKey: string, token: string): void {
+    try {
+      if (this.storage.getItem(claimKey) === token) {
+        this.storage.removeItem(claimKey);
+      }
+    } catch {
+      // Unlock best-effort; a leftover claim expires with the mutex TTL.
+    }
+  }
+
+  /**
+   * Drops our shown-id write when we no longer own the claim.
+   * Leaves another tab's commit in place when the stored document is no longer ours.
+   */
+  private undoUncommittedShownWrite(
+    id: string,
+    previous: string | null,
+    trimmed: string[]
+  ): 'retry' | 'lost' | 'unavailable' {
+    const expected = JSON.stringify(trimmed);
+    const current = this.storage.getItem(ShownStore.STORAGE_KEY);
+    if (current === expected) {
+      if (previous === null) this.storage.removeItem(ShownStore.STORAGE_KEY);
+      else this.storage.setItem(ShownStore.STORAGE_KEY, previous);
+      const after = this.storage.getItem(ShownStore.STORAGE_KEY);
+      const restored = previous === null ? after === null : after === previous;
+      if (restored) return 'retry';
+    }
+    const ids = this.readIds();
+    this.cache = new Set(ids);
+    if (ids.includes(id)) return 'lost';
+    return current === expected ? 'unavailable' : 'retry';
+  }
+
+  /** Session-local win used when storage cannot record the claim. */
+  private rememberSessionClaim(id: string): boolean {
+    this.sessionClaims.add(id);
+    const ids = this.cache ?? new Set(this.readIds());
+    ids.add(id);
+    this.cache = ids;
+    logDebug(`shown claim for ${id} kept in session memory`);
+    return true;
   }
 
   /** Drops a claim when the popup will not actually be retained. */
   releaseShown(id: string): void {
+    this.sessionClaims.delete(id);
     try {
       withSyncStorageLock(this.storage, () => {
         const ids = this.readIds().filter((item) => item !== id);
@@ -267,6 +371,8 @@ type FlushRequest = {
   context: RequestContext;
   options?: SendEventsOptions;
   isEligible?: () => boolean;
+  /** Detached keepalive remainders cannot reject flush(); auth failures use this instead. */
+  onAuthFailure?: (error: PopupHttpError) => void;
 };
 
 export class EventQueue {
@@ -411,21 +517,24 @@ export class EventQueue {
    * Flushes all queued events belonging to `context`'s player in batches of up to `batchSize`.
    * Leaves other players' events untouched. Retries later on network/non-auth failures.
    * Rethrows auth failures (401/403) so the SDK can pause until a new token is supplied.
+   * A keepalive remainder that overlaps an in-flight POST reports 401/403 through
+   * `onAuthFailure` instead, and skips that callback when the context is obsolete.
    */
   flush(
     client: PopupClient,
     context: RequestContext,
     options?: SendEventsOptions,
-    isEligible?: () => boolean
+    isEligible?: () => boolean,
+    onAuthFailure?: (error: PopupHttpError) => void
   ): Promise<void> {
     this.cancelScheduledFlush();
-    const request: FlushRequest = { client, context, options, isEligible };
+    const request: FlushRequest = { client, context, options, isEligible, onAuthFailure };
     if (this.flushing) {
       this.nextFlush = request;
       if (options?.keepalive) {
         // pagehide cannot wait for the in-flight non-keepalive POST to settle.
         this.preferKeepalive = true;
-        this.dispatchKeepaliveRemainder(client, context);
+        this.dispatchKeepaliveRemainder(request);
       }
       return this.flushing;
     }
@@ -441,18 +550,10 @@ export class EventQueue {
             try {
               await this.flushOnce(current.client, current.context, current.options, current.isEligible);
             } catch (error) {
-              if (error instanceof PopupHttpError && error.isAuthFailure) {
-                // Concurrent flush() may have set nextFlush during the await above.
-                const pending = this.readNextFlush();
+              if (error instanceof PopupHttpError && error.isAuthFailure && !this.pendingReplacesAuth(current)) {
                 // Swallow only when a pending flush replaces auth (e.g. setPlayerToken).
                 // Same-token overlap must propagate 401/403 so the SDK can pause.
-                if (
-                  !pending ||
-                  (pending.context.playerToken === current.context.playerToken &&
-                    pending.context.apiKey === current.context.apiKey)
-                ) {
-                  throw error;
-                }
+                throw error;
               }
             }
           }
@@ -477,10 +578,29 @@ export class EventQueue {
   }
 
   /**
+   * True when a queued flush uses different credentials, so this 401/403 is stale.
+   */
+  private pendingReplacesAuth(request: FlushRequest): boolean {
+    const pending = this.readNextFlush();
+    if (!pending) return false;
+    return (
+      pending.context.playerToken !== request.context.playerToken ||
+      pending.context.apiKey !== request.context.apiKey
+    );
+  }
+
+  /** Obsolete when a newer token is pending, or the caller has already left this session. */
+  private keepaliveAuthIsObsolete(request: FlushRequest): boolean {
+    if (this.pendingReplacesAuth(request)) return true;
+    return request.isEligible !== undefined && !request.isEligible();
+  }
+
+  /**
    * Synchronously starts a keepalive POST for queued events that are not already
    * in the in-flight batch, so unload does not depend on the pending request surviving.
    */
-  private dispatchKeepaliveRemainder(client: PopupClient, context: RequestContext): void {
+  private dispatchKeepaliveRemainder(request: FlushRequest): void {
+    const { client, context } = request;
     const extras = this.readQueue().filter(
       (item) =>
         item.workspaceId === context.workspaceId &&
@@ -506,6 +626,15 @@ export class EventQueue {
       })
       .catch((error: unknown) => {
         for (const id of sentIds) this.handedOffIds.delete(id);
+        if (error instanceof PopupHttpError && error.isAuthFailure) {
+          if (this.keepaliveAuthIsObsolete(request)) {
+            logDebug('keepalive remainder auth failure ignored for obsolete context', error);
+            return;
+          }
+          logDebug(`keepalive remainder refused (${error.status}), pausing`);
+          request.onAuthFailure?.(error);
+          return;
+        }
         logDebug('keepalive remainder failed, will retry later', error);
       })
       .finally(() => {

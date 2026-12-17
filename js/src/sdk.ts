@@ -431,17 +431,27 @@ export class OptikpiInAppController {
   private async flushEvents(options?: { keepalive?: boolean }): Promise<void> {
     if (!this.context || !this.client || this.authPaused) return;
     const currentContext = this.context;
+    const pauseIfStillCurrent = (status: number): void => {
+      // Ignore refusals from a request whose token was already replaced.
+      if (this.context === currentContext) {
+        this.pauseAuthentication(
+          `event ingest refused with ${status}; pausing until new playerToken`
+        );
+      }
+    };
     try {
-      await this.eventQueue.flush(this.client, currentContext, options, () => {
-        return !this.authPaused && this.context === currentContext;
-      });
+      await this.eventQueue.flush(
+        this.client,
+        currentContext,
+        options,
+        () => !this.authPaused && this.context === currentContext,
+        (error) => {
+          pauseIfStillCurrent(error.status);
+        }
+      );
     } catch (error) {
       if (error instanceof PopupHttpError && error.isAuthFailure) {
-        if (this.context === currentContext) {
-          this.pauseAuthentication(
-            `event ingest refused with ${error.status}; pausing until new playerToken`
-          );
-        }
+        pauseIfStillCurrent(error.status);
       }
     }
   }
