@@ -732,9 +732,13 @@ export class EventQueue {
     }
   }
 
-  private takeKeepaliveOrphansFor(context: RequestContext): PopupEvent[] {
+  private takeKeepaliveOrphansFor(
+    context: RequestContext,
+    maxCount = Number.POSITIVE_INFINITY
+  ): PopupEvent[] {
     const taken: PopupEvent[] = [];
     this.keepaliveOrphanEvents = this.keepaliveOrphanEvents.filter((item) => {
+      if (taken.length >= maxCount) return true;
       if (item.workspaceId === context.workspaceId && item.playerId === context.playerId) {
         taken.push(item.event);
         return false;
@@ -966,19 +970,17 @@ export class EventQueue {
    */
   private dispatchKeepaliveRemainder(request: FlushRequest): void {
     const { client, context } = request;
-    const orphanEvents = this.takeKeepaliveOrphansFor(context);
     const extras = this.readQueue().filter(
       (item) =>
         item.workspaceId === context.workspaceId &&
         item.playerId === context.playerId &&
         !this.inflightIds.has(item.id)
     );
-    const events = [
-      ...extras.slice(0, this.batchSize).map((item) => item.event),
-      ...orphanEvents
-    ];
-    if (events.length === 0) return;
     const batch = extras.slice(0, this.batchSize);
+    const orphanRoom = Math.max(0, this.batchSize - batch.length);
+    const orphanEvents = orphanRoom > 0 ? this.takeKeepaliveOrphansFor(context, orphanRoom) : [];
+    const events = [...batch.map((item) => item.event), ...orphanEvents];
+    if (events.length === 0) return;
     for (const item of batch) {
       this.inflightIds.add(item.id);
       this.handedOffIds.add(item.id);
@@ -1024,22 +1026,23 @@ export class EventQueue {
       (item) =>
         item.workspaceId === context.workspaceId && item.playerId === context.playerId
     );
-    const useKeepalive = this.preferKeepalive || options?.keepalive === true;
+    const shouldUseKeepalive = (): boolean =>
+      this.preferKeepalive || options?.keepalive === true;
 
     const sendAbort = new AbortController();
     this.inflightSendAbort = sendAbort;
     this.inflightContext = context;
 
-    try {
-      if (matching.length === 0) {
-        const orphanEvents = this.takeKeepaliveOrphansFor(context);
+    const sendOrphanBatches = async (): Promise<void> => {
+      while (true) {
+        const orphanEvents = this.takeKeepaliveOrphansFor(context, this.batchSize);
         if (orphanEvents.length === 0) return;
         if (isEligible && !isEligible()) {
           this.restoreKeepaliveOrphans(context, orphanEvents);
           return;
         }
         const sendOptions = {
-          ...(useKeepalive ? { ...options, keepalive: true } : options),
+          ...(shouldUseKeepalive() ? { ...options, keepalive: true } : options),
           signal: sendAbort.signal
         };
         try {
@@ -1051,7 +1054,14 @@ export class EventQueue {
             throw error;
           }
           logDebug('event send failed, will retry later', error);
+          return;
         }
+      }
+    };
+
+    try {
+      if (matching.length === 0) {
+        await sendOrphanBatches();
         return;
       }
 
@@ -1067,14 +1077,13 @@ export class EventQueue {
         for (const item of batch) this.inflightIds.add(item.id);
         const sentIds = new Set(batch.map((item) => item.id));
         const sendOptions = {
-          ...(useKeepalive ? { ...options, keepalive: true } : options),
+          ...(shouldUseKeepalive() ? { ...options, keepalive: true } : options),
           signal: sendAbort.signal
         };
-        let payload = batch.map((item) => item.event);
-        const orphansTaken = start === 0 ? this.takeKeepaliveOrphansFor(context) : [];
-        if (orphansTaken.length > 0) {
-          payload = [...payload, ...orphansTaken];
-        }
+        const orphanRoom = Math.max(0, this.batchSize - batch.length);
+        const orphansTaken =
+          orphanRoom > 0 ? this.takeKeepaliveOrphansFor(context, orphanRoom) : [];
+        const payload = [...batch.map((item) => item.event), ...orphansTaken];
         try {
           await client.sendEvents(context, payload, sendOptions);
         } catch (error) {
@@ -1100,6 +1109,8 @@ export class EventQueue {
           for (const id of sentIds) this.inflightIds.delete(id);
         }
       }
+
+      await sendOrphanBatches();
     } finally {
       this.inflightSendAbort = null;
       this.inflightContext = null;

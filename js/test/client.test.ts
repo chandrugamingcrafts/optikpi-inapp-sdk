@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { clampNextCheckAfterSec, PopupClient, PopupHttpError } from '../src/client';
 import { OptikpiInAppController } from '../src/sdk';
-import type { StorageAdapter } from '../src/storage';
+import { EventQueue, type StorageAdapter } from '../src/storage';
 import { SDK_HEADER_VALUE } from '../src/version';
 
 function makeToken(sub: string, wid: string, exp = 9999999999): string {
@@ -61,6 +61,7 @@ function createSyncDoubleRaf(): {
 describe('PopupClient & fetch lifecycle', () => {
   afterEach(() => {
     document.body.innerHTML = '';
+    vi.useRealTimers();
   });
 
   it('sends required auth, player token, and sdk version headers on GET /v1/inapp/popups', async () => {
@@ -886,6 +887,86 @@ describe('PopupClient & fetch lifecycle', () => {
     window.dispatchEvent(new Event('pagehide'));
     paintFrames.flushFrames();
     expect(storage.getItem('optikpi_inapp.shown') ?? '').not.toContain('pop_auth_pause');
+    sdk.logout();
+    vi.useRealTimers();
+  });
+
+  it('persists a mutex-deferred click on pagehide when ingest auth is paused', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const backing = createMemoryStorage();
+    let lockBusy = false;
+    let lockHeldAt = 0;
+    const storage: StorageAdapter = {
+      getItem: (k) => {
+        if (k === 'optikpi_inapp.lock' && lockBusy) return `${lockHeldAt}-busy`;
+        return backing.getItem(k);
+      },
+      setItem: (k, v) => backing.setItem(k, v),
+      removeItem: (k) => backing.removeItem(k)
+    };
+    const paintFrames = createSyncDoubleRaf();
+    let ingestCalls = 0;
+    const fetchMock = vi.fn<typeof globalThis.fetch>().mockImplementation(async (url) => {
+      if (String(url).endsWith('/v1/inapp/popups')) {
+        return new Response(
+          JSON.stringify({
+            popups: [
+              {
+                id: 'pop_auth_pause_click',
+                trackingId: 'trk_auth_pause_click',
+                createdAt: '2026-10-29T10:00:00Z',
+                content: {
+                  version: 1,
+                  layout: 'modal',
+                  size: 'md',
+                  title: 'Paused',
+                  buttons: [{ label: 'Go', style: 'primary', action: { type: 'dismiss' } }]
+                }
+              }
+            ],
+            nextCheckAfterSec: 60
+          }),
+          { status: 200 }
+        );
+      }
+      if (String(url).endsWith('/ingest/popup')) {
+        ingestCalls += 1;
+        return new Response('', { status: 403 });
+      }
+      return new Response(null, { status: 204 });
+    });
+
+    const sdk = new OptikpiInAppController({
+      storage,
+      requestAnimationFrame: paintFrames.requestAnimationFrame,
+      cancelAnimationFrame: paintFrames.cancelAnimationFrame
+    });
+    await sdk.init({
+      apiKey: 'key',
+      playerToken: makeToken('p1', 'w1'),
+      baseUrl: 'https://dev.optikpi.com/apigw',
+      fetch: fetchMock
+    });
+    paintFrames.flushFrames();
+    await vi.advanceTimersByTimeAsync(2000);
+    const ingestBeforeClick = ingestCalls;
+    expect(ingestBeforeClick).toBeGreaterThanOrEqual(1);
+
+    lockBusy = true;
+    lockHeldAt = Date.now();
+    document
+      .querySelector('[data-optikpi-inapp-host]')!
+      .shadowRoot!.querySelector<HTMLButtonElement>('[data-testid="optikpi-button-0"]')!
+      .click();
+    lockBusy = false;
+
+    window.dispatchEvent(new Event('pagehide'));
+    paintFrames.flushFrames();
+
+    const tracked = backing.getItem(EventQueue.TRACKED_KEY) ?? '';
+    expect(tracked).toContain('trk_auth_pause_click:click');
+    expect(ingestCalls).toBe(ingestBeforeClick);
     sdk.logout();
     vi.useRealTimers();
   });

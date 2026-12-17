@@ -68,9 +68,10 @@ export class OptikpiInAppController {
   }
 
   private readonly handleVisibilityChange = (): void => {
-    if (!this.context || !this.client || this.authPaused) return;
+    if (!this.context || !this.client) return;
     if (this.doc.visibilityState === 'hidden') {
       this.eventQueue.prepareForUnloadFlush();
+      if (this.authPaused) return;
       void this.flushEvents({ keepalive: true });
     } else if (this.doc.visibilityState === 'visible') {
       // Foreground is an explicit flush point, independent of popup fetch throttle.
@@ -84,8 +85,8 @@ export class OptikpiInAppController {
   private readonly handlePageHide = (event: Event): void => {
     if (event instanceof PageTransitionEvent && event.persisted) return;
     this.cancelPendingImpression();
-    if (!this.context || !this.client || this.authPaused) return;
     this.eventQueue.prepareForUnloadFlush();
+    if (!this.context || !this.client || this.authPaused) return;
     void this.flushEvents({ keepalive: true });
   };
 

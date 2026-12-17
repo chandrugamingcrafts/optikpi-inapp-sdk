@@ -138,6 +138,99 @@ describe('EventQueue', () => {
     expect(queue.size).toBe(0);
   });
 
+  it('does not exceed batch size when prepending keepalive orphans to a full batch', async () => {
+    const backing = createMemoryStorage();
+    let lockBusy = false;
+    const lockHeldAt = Date.now();
+    const storage: StorageAdapter = {
+      getItem: (k) => {
+        if (k === 'optikpi_inapp.lock' && lockBusy) return `${lockHeldAt}-busy`;
+        return backing.getItem(k);
+      },
+      setItem: (k, v) => backing.setItem(k, v),
+      removeItem: (k) => backing.removeItem(k)
+    };
+    const queue = new EventQueue({ storage, batchSize: 50 });
+    const fetchMock = vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response(null, { status: 204 }));
+    const client = new PopupClient(fetchMock);
+
+    for (let i = 0; i < 50; i += 1) {
+      queue.enqueue(
+        { trackingId: `trk_${i}`, type: 'impression', at: '2026-10-28T09:20:01.000Z' },
+        ctxPlayer1
+      );
+    }
+
+    const click: PopupEvent = {
+      trackingId: 'trk_orphan',
+      type: 'click',
+      at: '2026-10-28T09:20:02.000Z',
+      buttonIndex: 0
+    };
+    lockBusy = true;
+    expect(
+      queue.enqueue(click, ctxPlayer1, {
+        client,
+        owner: { workspaceId: ctxPlayer1.workspaceId, playerId: ctxPlayer1.playerId },
+        resolveContext: () => ctxPlayer1,
+        isEligible: () => true
+      })
+    ).toBe(false);
+    lockBusy = false;
+    queue.prepareForUnloadFlush();
+
+    const sentBatches: number[] = [];
+    fetchMock.mockImplementation(async (_url, init) => {
+      const body = JSON.parse(init?.body as string) as { events: PopupEvent[] };
+      sentBatches.push(body.events.length);
+      return new Response(null, { status: 204 });
+    });
+
+    await queue.flush(client, ctxPlayer1);
+    expect(sentBatches).toEqual([50, 1]);
+    expect(sentBatches.every((n) => n <= 50)).toBe(true);
+    expect(queue.size).toBe(0);
+  });
+
+  it('uses keepalive on later batches after an overlapping keepalive flush starts', async () => {
+    const storage = createMemoryStorage();
+    const queue = new EventQueue({ storage, batchSize: 50 });
+    for (let i = 0; i < 125; i += 1) {
+      queue.enqueue(
+        { trackingId: `trk_${i}`, type: 'impression', at: '2026-10-28T09:20:01.000Z' },
+        ctxPlayer1
+      );
+    }
+
+    let calls = 0;
+    let releaseFirst!: () => void;
+    const firstGate = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    const fetchMock = vi.fn<typeof globalThis.fetch>().mockImplementation(async (_url, init) => {
+      calls += 1;
+      if (calls === 1) {
+        await firstGate;
+      }
+      return new Response(null, { status: 204 });
+    });
+    const client = new PopupClient(fetchMock);
+
+    const firstFlush = queue.flush(client, ctxPlayer1);
+    await Promise.resolve();
+    expect(calls).toBe(1);
+
+    void queue.flush(client, ctxPlayer1, { keepalive: true });
+    releaseFirst();
+    await firstFlush;
+
+    const keepaliveFlags = fetchMock.mock.calls.map((call) => call[1]?.keepalive);
+    expect(keepaliveFlags[0]).toBeFalsy();
+    expect(keepaliveFlags.length).toBeGreaterThan(1);
+    expect(keepaliveFlags.slice(1).every((flag) => flag === true)).toBe(true);
+    expect(queue.size).toBe(0);
+  });
+
   it('keeps failed batches queued and retries on the next flush', async () => {
     const storage = createMemoryStorage();
     const queue = new EventQueue({ storage });
@@ -938,6 +1031,34 @@ describe('ShownStore cross-tab sync', () => {
     await vi.advanceTimersByTimeAsync(50);
     expect(queue.size).toBe(1);
     vi.useRealTimers();
+  });
+
+  it('persists deferred enqueues without a flush hint during prepareForUnloadFlush', async () => {
+    const backing = createMemoryStorage();
+    let lockBusy = true;
+    let lockHeldAt = Date.now();
+    const storage: StorageAdapter = {
+      getItem: (k) => {
+        if (k === 'optikpi_inapp.lock' && lockBusy) return `${lockHeldAt}-busy`;
+        return backing.getItem(k);
+      },
+      setItem: (k, v) => backing.setItem(k, v),
+      removeItem: (k) => backing.removeItem(k)
+    };
+    const queue = new EventQueue({ storage });
+    const click: PopupEvent = {
+      trackingId: 'trk_no_hint',
+      type: 'click',
+      at: '2026-10-28T09:20:02.000Z',
+      buttonIndex: 0
+    };
+
+    expect(queue.enqueue(click, ctxPlayer1)).toBe(false);
+    lockBusy = false;
+    queue.prepareForUnloadFlush();
+
+    expect(queue.size).toBe(1);
+    expect(backing.getItem(EventQueue.TRACKED_KEY) ?? '').toContain('trk_no_hint:click');
   });
 
   it('includes deferred enqueue payloads in keepalive flush on unload', async () => {
