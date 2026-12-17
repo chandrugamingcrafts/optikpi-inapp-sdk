@@ -75,8 +75,8 @@ OptikpiInApp.showTest(samplePopupContent); // draws immediately without sending 
 - **Modal only**: Every pop-up (including mobile `fullscreen` and legacy `imageOnly`) renders as a
   modal on Web (`resolveWebLayout`). Effective size is `webSize ?? size` clamped to `sm | md | lg`
   (IAB sizes fall back to `md`).
-- **Content placement**: `webContentLevel` `1` aligns content to the top; `2` (default) aligns
-  content to the bottom.
+- **Content placement**: `webContentLevel` `1` aligns content to the top; `2` aligns content to
+  the center; `3` (default) aligns content to the bottom.
 - **Media**: `webImage ?? image` is used for still/animated images (GIF/JPEG/PNG/WebP and
   `gradient:#a,#b` placeholders). When `video` is present, an autoplaying, muted, looping,
   `playsInline` MP4 `<video>` is rendered with `posterUrl` (or the still image) as poster, and

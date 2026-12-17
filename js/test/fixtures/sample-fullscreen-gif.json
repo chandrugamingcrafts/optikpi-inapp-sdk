@@ -61,7 +61,7 @@
   },
   "webLayout": "modal",
   "webSize": "md",
-  "webContentLevel": 2,
+  "webContentLevel": 3,
   "webImage": {
     "url": "https://optikpi-static-assets-dev.s3.eu-west-1.amazonaws.com/636cec175e8ab195d773c83a/email-editor/aedae1c3-2951-4e32-8efa-a09744698dde-popup-animated-sample.gif",
     "alt": "popup-animated-sample"

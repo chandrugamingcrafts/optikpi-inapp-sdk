@@ -33,7 +33,7 @@
   "mergeTags": [],
   "webLayout": "modal",
   "webSize": "md",
-  "webContentLevel": 2,
+  "webContentLevel": 3,
   "video": {
     "url": "https://optikpi-static-assets-dev.s3.eu-west-1.amazonaws.com/636cec175e8ab195d773c83a/email-editor/692a612d-c5c1-4dc2-8738-7e49901f84d4-popup-fullscreen-sample.mp4",
     "loop": true,

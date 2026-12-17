@@ -33,7 +33,7 @@ describe('web resolution & sample fixtures', () => {
 
     expect(resolved.layout).toBe('modal');
     expect(resolved.size).toBe('md');
-    expect(resolved.contentLevel).toBe(2);
+    expect(resolved.contentLevel).toBe(3);
     expect(resolved.showMedia).toBe(true);
     expect(resolved.video).toEqual({
       url: sampleModalVideo.video.url,
@@ -61,7 +61,7 @@ describe('web resolution & sample fixtures', () => {
 
     expect(resolved.layout).toBe('modal');
     expect(resolved.size).toBe('md');
-    expect(resolved.contentLevel).toBe(2);
+    expect(resolved.contentLevel).toBe(3);
     expect(resolved.showMedia).toBe(true);
     expect(resolved.image).toEqual(sampleFullscreenGif.webImage);
     expect(resolved.overlay).toEqual({
@@ -94,10 +94,11 @@ describe('web resolution & sample fixtures', () => {
     expect(resolveWebSize({ webSize: undefined, size: 'iab_320x50' })).toBe('md');
   });
 
-  it('resolveWebContentLevel defaults to 2 (bottom) and supports 1 (top)', () => {
+  it('resolveWebContentLevel defaults to 3 (bottom) and supports 1 (top) and 2 (center)', () => {
     expect(resolveWebContentLevel({ webContentLevel: 1 })).toBe(1);
     expect(resolveWebContentLevel({ webContentLevel: 2 })).toBe(2);
-    expect(resolveWebContentLevel({ webContentLevel: undefined })).toBe(2);
+    expect(resolveWebContentLevel({ webContentLevel: 3 })).toBe(3);
+    expect(resolveWebContentLevel({ webContentLevel: undefined })).toBe(3);
   });
 
   it('resolveWebImage prefers webImage over image', () => {
