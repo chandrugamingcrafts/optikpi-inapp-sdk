@@ -28,12 +28,45 @@ export class PopupHttpError extends Error {
   }
 }
 
+export class PopupNetworkError extends Error {
+  constructor(message?: string) {
+    super(message ?? 'Request failed or timed out');
+    this.name = 'PopupNetworkError';
+  }
+}
+
+/** Upper bound on ingest POST lifetime so a stalled request cannot block later flushes. */
+export const DEFAULT_INGEST_TIMEOUT_MS = 30_000;
+
+function linkAbortSignals(signals: AbortSignal[]): AbortSignal {
+  const controller = new AbortController();
+  for (const signal of signals) {
+    if (signal.aborted) {
+      controller.abort(signal.reason);
+      return controller.signal;
+    }
+    signal.addEventListener('abort', () => controller.abort(signal.reason), { once: true });
+  }
+  return controller.signal;
+}
+
+function isAbortError(error: unknown): boolean {
+  return error instanceof DOMException
+    ? error.name === 'AbortError'
+    : typeof error === 'object' &&
+        error !== null &&
+        'name' in error &&
+        (error as { name: string }).name === 'AbortError';
+}
+
 function normalizeBaseUrl(baseUrl: string): string {
   return baseUrl.replace(/\/+$/, '');
 }
 
 export type SendEventsOptions = {
   keepalive?: boolean;
+  signal?: AbortSignal;
+  timeoutMs?: number;
 };
 
 export class PopupClient {
@@ -79,15 +112,37 @@ export class PopupClient {
   ): Promise<void> {
     if (events.length === 0) return;
     const url = `${normalizeBaseUrl(context.baseUrl)}/ingest/popup`;
-    const response = await this.fetchImpl(url, {
-      method: 'POST',
-      headers: this.buildHeaders(context, { 'Content-Type': 'application/json' }),
-      body: JSON.stringify({ events }),
-      keepalive: options?.keepalive === true
-    });
+    const timeoutMs = options?.timeoutMs ?? DEFAULT_INGEST_TIMEOUT_MS;
+    const timeoutController = new AbortController();
+    const timeoutId = setTimeout(() => timeoutController.abort(), timeoutMs);
+    const linkedSignals = [timeoutController.signal];
+    if (options?.signal) {
+      linkedSignals.push(options.signal);
+    }
+    const signal = linkAbortSignals(linkedSignals);
 
-    if (!response.ok) {
-      throw new PopupHttpError(response.status, `POST /ingest/popup failed with ${response.status}`);
+    try {
+      const response = await this.fetchImpl(url, {
+        method: 'POST',
+        headers: this.buildHeaders(context, { 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ events }),
+        keepalive: options?.keepalive === true,
+        signal
+      });
+
+      if (!response.ok) {
+        throw new PopupHttpError(
+          response.status,
+          `POST /ingest/popup failed with ${response.status}`
+        );
+      }
+    } catch (error) {
+      if (isAbortError(error)) {
+        throw new PopupNetworkError();
+      }
+      throw error;
+    } finally {
+      clearTimeout(timeoutId);
     }
   }
 }

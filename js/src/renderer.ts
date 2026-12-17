@@ -261,7 +261,9 @@ const SHADOW_STYLES = `
   margin-top: 16px;
   display: flex;
   flex-direction: row;
+  flex-wrap: wrap;
   justify-content: center;
+  align-items: stretch;
   gap: 12px;
 }
 .optikpi-button {
@@ -274,7 +276,9 @@ const SHADOW_STYLES = `
   padding: 10px 16px;
   cursor: pointer;
   text-align: center;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: break-word;
+  word-break: break-word;
   transition: opacity 150ms ease;
 }
 .optikpi-button:hover {
@@ -285,7 +289,8 @@ const SHADOW_STYLES = `
   padding: 10px 24px;
 }
 .optikpi-button-multi {
-  flex: 1;
+  flex: 1 1 calc(50% - 6px);
+  min-width: 0;
 }
 `;
 

@@ -498,6 +498,8 @@ export class EventQueue {
   private debounceTimer: ReturnType<typeof setTimeout> | null = null;
   private flushing: Promise<void> | null = null;
   private nextFlush: FlushRequest | null = null;
+  private inflightSendAbort: AbortController | null = null;
+  private inflightContext: RequestContext | null = null;
   private readonly inflightIds = new Set<string>();
   /** Ids already handed to an unload keepalive POST; skip them in the in-flight pass. */
   private readonly handedOffIds = new Set<string>();
@@ -631,6 +633,15 @@ export class EventQueue {
     }
   }
 
+  /** Cancels an in-flight ingest POST so a newer session flush can proceed. */
+  abortInflightSend(): void {
+    this.inflightSendAbort?.abort();
+  }
+
+  private flushContextDiffers(a: RequestContext, b: RequestContext): boolean {
+    return a.playerToken !== b.playerToken || a.apiKey !== b.apiKey;
+  }
+
   /** Read through a method so TS does not narrow away concurrent nextFlush writes. */
   private readNextFlush(): FlushRequest | null {
     return this.nextFlush;
@@ -654,6 +665,12 @@ export class EventQueue {
     const request: FlushRequest = { client, context, options, isEligible, onAuthFailure };
     if (this.flushing) {
       this.nextFlush = request;
+      if (
+        this.inflightContext &&
+        this.flushContextDiffers(this.inflightContext, request.context)
+      ) {
+        this.abortInflightSend();
+      }
       if (options?.keepalive) {
         // pagehide cannot wait for the in-flight non-keepalive POST to settle.
         this.preferKeepalive = true;
@@ -779,38 +796,50 @@ export class EventQueue {
         item.workspaceId === context.workspaceId && item.playerId === context.playerId
     );
 
-    for (let start = 0; start < matching.length; start += this.batchSize) {
-      if (isEligible && !isEligible()) {
-        logDebug('event flush stopped between batches: session no longer eligible');
-        return;
-      }
-      const batch = matching
-        .slice(start, start + this.batchSize)
-        .filter((item) => !this.inflightIds.has(item.id) && !this.handedOffIds.has(item.id));
-      if (batch.length === 0) continue;
-      for (const item of batch) this.inflightIds.add(item.id);
-      const sentIds = new Set(batch.map((item) => item.id));
-      const sendOptions = this.preferKeepalive ? { ...options, keepalive: true } : options;
-      try {
-        await client.sendEvents(
-          context,
-          batch.map((item) => item.event),
-          sendOptions
-        );
-      } catch (error) {
-        for (const id of sentIds) this.inflightIds.delete(id);
-        if (error instanceof PopupHttpError && error.isAuthFailure) {
-          logDebug(`event send refused (${error.status}), pausing`);
-          throw error;
-        }
-        logDebug('event send failed, will retry later', error);
-        return;
-      }
+    const sendAbort = new AbortController();
+    this.inflightSendAbort = sendAbort;
+    this.inflightContext = context;
 
-      await withAsyncStorageLock(this.storage, () => {
-        this.commitQueueWithoutSentIds(sentIds);
-      });
-      for (const id of sentIds) this.inflightIds.delete(id);
+    try {
+      for (let start = 0; start < matching.length; start += this.batchSize) {
+        if (isEligible && !isEligible()) {
+          logDebug('event flush stopped between batches: session no longer eligible');
+          return;
+        }
+        const batch = matching
+          .slice(start, start + this.batchSize)
+          .filter((item) => !this.inflightIds.has(item.id) && !this.handedOffIds.has(item.id));
+        if (batch.length === 0) continue;
+        for (const item of batch) this.inflightIds.add(item.id);
+        const sentIds = new Set(batch.map((item) => item.id));
+        const sendOptions = {
+          ...(this.preferKeepalive ? { ...options, keepalive: true } : options),
+          signal: sendAbort.signal
+        };
+        try {
+          await client.sendEvents(
+            context,
+            batch.map((item) => item.event),
+            sendOptions
+          );
+        } catch (error) {
+          for (const id of sentIds) this.inflightIds.delete(id);
+          if (error instanceof PopupHttpError && error.isAuthFailure) {
+            logDebug(`event send refused (${error.status}), pausing`);
+            throw error;
+          }
+          logDebug('event send failed, will retry later', error);
+          return;
+        }
+
+        await withAsyncStorageLock(this.storage, () => {
+          this.commitQueueWithoutSentIds(sentIds);
+        });
+        for (const id of sentIds) this.inflightIds.delete(id);
+      }
+    } finally {
+      this.inflightSendAbort = null;
+      this.inflightContext = null;
     }
   }
 }

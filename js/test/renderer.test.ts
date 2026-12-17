@@ -146,6 +146,36 @@ describe('Modal renderer (Shadow DOM)', () => {
     handle.destroy();
   });
 
+  it('wraps long dual CTA labels instead of forcing nowrap overflow', () => {
+    const content = parsePopupContent({
+      version: 1,
+      layout: 'modal',
+      size: 'sm',
+      title: 'Offer',
+      buttons: [
+        { label: 'Yes', style: 'primary', action: { type: 'dismiss' } },
+        {
+          label: 'No thanks, remind me after the next promotional cycle ends',
+          style: 'secondary',
+          action: { type: 'dismiss' }
+        }
+      ]
+    })!;
+    const handle = renderModalPopup(resolveWebPopup(content), {
+      onButtonClick: vi.fn(),
+      onImageTap: vi.fn(),
+      onDismiss: vi.fn()
+    });
+
+    const buttons = handle.shadowRoot.querySelectorAll<HTMLButtonElement>('.optikpi-button');
+    expect(buttons).toHaveLength(2);
+    const styles = handle.shadowRoot.querySelector('style')!.textContent ?? '';
+    expect(styles).toContain('white-space: normal');
+    expect(styles).toContain('flex-wrap: wrap');
+
+    handle.destroy();
+  });
+
   it('places content in the center when webContentLevel is 2', () => {
     const content = parsePopupContent({
       version: 1,

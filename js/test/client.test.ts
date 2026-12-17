@@ -25,6 +25,39 @@ function createMemoryStorage(): StorageAdapter {
   };
 }
 
+/** Waits for the SDK's double-rAF impression gate used after presentPopup. */
+async function flushPaintFrames(): Promise<void> {
+  await new Promise<void>((resolve) => {
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+  });
+}
+
+function createSyncDoubleRaf(): {
+  requestAnimationFrame: (callback: FrameRequestCallback) => number;
+  cancelAnimationFrame: (handle: number) => void;
+  flushFrames: () => void;
+} {
+  let nextId = 0;
+  const pending = new Map<number, FrameRequestCallback>();
+  return {
+    requestAnimationFrame: (callback) => {
+      const id = ++nextId;
+      pending.set(id, callback);
+      return id;
+    },
+    cancelAnimationFrame: (id) => {
+      pending.delete(id);
+    },
+    flushFrames: () => {
+      for (let round = 0; round < 2; round += 1) {
+        const callbacks = [...pending.values()];
+        pending.clear();
+        for (const cb of callbacks) cb(0);
+      }
+    }
+  };
+}
+
 describe('PopupClient & fetch lifecycle', () => {
   afterEach(() => {
     document.body.innerHTML = '';
@@ -650,7 +683,13 @@ describe('PopupClient & fetch lifecycle', () => {
       return new Response(null, { status: 204 });
     });
 
-    const sdk = new OptikpiInAppController({ storage, now: () => 1_000_000 });
+    const paintFrames = createSyncDoubleRaf();
+    const sdk = new OptikpiInAppController({
+      storage,
+      now: () => 1_000_000,
+      requestAnimationFrame: paintFrames.requestAnimationFrame,
+      cancelAnimationFrame: paintFrames.cancelAnimationFrame
+    });
     try {
       await sdk.init({
         apiKey: 'key',
@@ -660,6 +699,7 @@ describe('PopupClient & fetch lifecycle', () => {
       });
 
       expect(document.querySelector('[data-optikpi-inapp-host]')).not.toBeNull();
+      paintFrames.flushFrames();
       await vi.advanceTimersByTimeAsync(1000);
       expect(document.querySelector('[data-optikpi-inapp-host]')).toBeNull();
       await vi.advanceTimersByTimeAsync(2100);
@@ -701,7 +741,7 @@ describe('PopupClient & fetch lifecycle', () => {
       if (urlStr.endsWith('/ingest/popup')) {
         return Promise.resolve(new Response('', { status: 403 }));
       }
-      return new Response(null, { status: 204 });
+      return Promise.resolve(new Response(null, { status: 204 }));
     });
 
     const sdk = new OptikpiInAppController({ storage });
@@ -745,6 +785,116 @@ describe('PopupClient & fetch lifecycle', () => {
     expect(popupFetches).toBe(2);
     void refresh;
 
+    sdk.logout();
+  });
+
+  it('does not persist shown or impression when logout happens before the first painted frame', async () => {
+    const storage = createMemoryStorage();
+    const paintFrames = createSyncDoubleRaf();
+    let ingestPosts = 0;
+    const fetchMock = vi.fn<typeof globalThis.fetch>().mockImplementation(async (url) => {
+      if (String(url).endsWith('/v1/inapp/popups')) {
+        return new Response(
+          JSON.stringify({
+            popups: [
+              {
+                id: 'pop_flash',
+                trackingId: 'trk_flash',
+                createdAt: '2026-10-29T10:00:00Z',
+                content: { version: 1, layout: 'modal', size: 'md', title: 'Flash' }
+              }
+            ],
+            nextCheckAfterSec: 60
+          }),
+          { status: 200 }
+        );
+      }
+      if (String(url).endsWith('/ingest/popup')) {
+        ingestPosts += 1;
+      }
+      return new Response(null, { status: 204 });
+    });
+
+    const sdk = new OptikpiInAppController({
+      storage,
+      requestAnimationFrame: paintFrames.requestAnimationFrame,
+      cancelAnimationFrame: paintFrames.cancelAnimationFrame
+    });
+    await sdk.init({
+      apiKey: 'key',
+      playerToken: makeToken('p1', 'w1'),
+      baseUrl: 'https://dev.optikpi.com/apigw',
+      fetch: fetchMock
+    });
+    expect(document.querySelector('[data-optikpi-inapp-host]')).not.toBeNull();
+    sdk.logout();
+    paintFrames.flushFrames();
+
+    expect(storage.getItem('optikpi_inapp.shown') ?? '').not.toContain('pop_flash');
+    expect(storage.getItem('optikpi_inapp.tracked') ?? '').not.toContain('trk_flash:impression');
+    expect(ingestPosts).toBe(0);
+  });
+
+  it('lets a refreshed session flush events while an obsolete ingest POST is still pending', async () => {
+    const storage = createMemoryStorage();
+    storage.setItem(
+      'optikpi_inapp.events',
+      JSON.stringify([
+        {
+          id: 'q_old',
+          workspaceId: 'w1',
+          playerId: 'p1',
+          event: { type: 'dismiss', trackingId: 'trk_old', at: '2026-10-28T09:00:00.000Z' }
+        }
+      ])
+    );
+
+    let rejectStalled!: (reason?: unknown) => void;
+    const stalledIngest = new Promise<Response>((_resolve, reject) => {
+      rejectStalled = reject;
+    });
+    let ingestCalls = 0;
+    const fetchMock = vi.fn<typeof globalThis.fetch>().mockImplementation((url, init) => {
+      const urlStr = String(url);
+      if (urlStr.endsWith('/ingest/popup')) {
+        ingestCalls += 1;
+        if (ingestCalls === 1) {
+          init?.signal?.addEventListener(
+            'abort',
+            () => {
+              rejectStalled(new DOMException('The operation was aborted', 'AbortError'));
+            },
+            { once: true }
+          );
+          return stalledIngest;
+        }
+        return Promise.resolve(new Response(null, { status: 204 }));
+      }
+      if (urlStr.endsWith('/v1/inapp/popups')) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ popups: [], nextCheckAfterSec: 60 }), { status: 200 })
+        );
+      }
+      return Promise.resolve(new Response(null, { status: 204 }));
+    });
+
+    const sdk = new OptikpiInAppController({ storage });
+    const tokenV1 = makeToken('p1', 'w1');
+    const initPromise = sdk.init({
+      apiKey: 'key',
+      playerToken: tokenV1,
+      baseUrl: 'https://dev.optikpi.com/apigw',
+      fetch: fetchMock
+    });
+    await vi.waitFor(() => expect(ingestCalls).toBe(1));
+
+    const tokenV2 = makeToken('p1', 'w1', 9999999990);
+    const refreshPromise = sdk.setPlayerToken(tokenV2);
+    await vi.waitFor(() => expect(ingestCalls).toBeGreaterThanOrEqual(2));
+    await refreshPromise;
+    await initPromise;
+
+    await vi.waitFor(() => expect(storage.getItem('optikpi_inapp.events')).toBe('[]'));
     sdk.logout();
   });
 
@@ -965,6 +1115,7 @@ describe('PopupClient & fetch lifecycle', () => {
       baseUrl: 'https://dev.optikpi.com/apigw',
       fetch: fetchMock
     });
+    await flushPaintFrames();
 
     const host = document.querySelector('[data-optikpi-inapp-host]')!;
     host.shadowRoot!.querySelector<HTMLButtonElement>('[data-testid="optikpi-button-0"]')!.click();

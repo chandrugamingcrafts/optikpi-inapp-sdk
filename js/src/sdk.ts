@@ -18,6 +18,8 @@ export type SdkInternalDeps = {
   document?: Document;
   window?: Window;
   now?: () => number;
+  requestAnimationFrame?: (callback: FrameRequestCallback) => number;
+  cancelAnimationFrame?: (handle: number) => void;
 };
 
 export class OptikpiInAppController {
@@ -26,6 +28,8 @@ export class OptikpiInAppController {
   private readonly doc: Document;
   private readonly win: Window;
   private readonly now: () => number;
+  private readonly requestAnimationFrame: (callback: FrameRequestCallback) => number;
+  private readonly cancelAnimationFrame: (handle: number) => void;
 
   private client: PopupClient | null = null;
   /** apiKey/baseUrl from init; kept when the first player token is unreadable. */
@@ -43,6 +47,9 @@ export class OptikpiInAppController {
   private claimRetries = 0;
   private listenersAttached = false;
   private autoDismissTimer: ReturnType<typeof setTimeout> | null = null;
+  private impressionFrameId: number | null = null;
+  /** Popup id with a claimed shown marker but no confirmed paint yet. */
+  private impressionPendingPopupId: string | null = null;
 
   private static readonly CLAIM_RETRY_MS = 50;
   /** Covers the shared mutex TTL so a busy lock does not wait for the next fetch. */
@@ -54,6 +61,10 @@ export class OptikpiInAppController {
     this.doc = deps?.document ?? globalThis.document;
     this.win = deps?.window ?? globalThis.window;
     this.now = deps?.now ?? (() => Date.now());
+    this.requestAnimationFrame =
+      deps?.requestAnimationFrame ?? ((callback) => this.win.requestAnimationFrame(callback));
+    this.cancelAnimationFrame =
+      deps?.cancelAnimationFrame ?? ((handle) => this.win.cancelAnimationFrame(handle));
   }
 
   private readonly handleVisibilityChange = (): void => {
@@ -184,6 +195,7 @@ export class OptikpiInAppController {
     this.cancelClaimRetry();
     this.pendingPopup = null;
     this.eventQueue.cancelScheduledFlush();
+    this.eventQueue.abortInflightSend();
     this.detachLifecycleListeners();
     this.setup = null;
     this.context = null;
@@ -226,11 +238,57 @@ export class OptikpiInAppController {
   }
 
   private closeActiveModal(): void {
+    this.cancelPendingImpression();
     this.cancelAutoDismiss();
     if (this.activeModal) {
       this.activeModal.destroy();
       this.activeModal = null;
     }
+  }
+
+  private cancelPendingImpression(): void {
+    if (this.impressionFrameId !== null) {
+      this.cancelAnimationFrame(this.impressionFrameId);
+      this.impressionFrameId = null;
+    }
+    if (this.impressionPendingPopupId) {
+      this.shownStore.releaseShown(this.impressionPendingPopupId);
+      this.impressionPendingPopupId = null;
+    }
+  }
+
+  private scheduleImpressionAfterPaint(popup: InAppPopup, context: RequestContext): void {
+    this.cancelPendingImpression();
+    this.impressionPendingPopupId = popup.id;
+
+    this.impressionFrameId = this.requestAnimationFrame(() => {
+      this.impressionFrameId = this.requestAnimationFrame(() => {
+        this.impressionFrameId = null;
+        const pendingId = this.impressionPendingPopupId;
+        this.impressionPendingPopupId = null;
+
+        if (
+          !pendingId ||
+          !this.activeModal ||
+          this.doc.visibilityState !== 'visible'
+        ) {
+          if (pendingId) {
+            this.shownStore.releaseShown(pendingId);
+          }
+          return;
+        }
+
+        this.trackEvent(
+          {
+            trackingId: popup.trackingId,
+            type: 'impression',
+            at: new Date(this.now()).toISOString()
+          },
+          context
+        );
+        this.scheduleAutoDismiss(popup, context);
+      });
+    });
   }
 
   private cancelAutoDismiss(): void {
@@ -420,15 +478,7 @@ export class OptikpiInAppController {
     }
 
     this.activeModal = handle;
-    this.trackEvent(
-      {
-        trackingId: popup.trackingId,
-        type: 'impression',
-        at: new Date(this.now()).toISOString()
-      },
-      context
-    );
-    this.scheduleAutoDismiss(popup, context);
+    this.scheduleImpressionAfterPaint(popup, context);
   }
 
   private scheduleClaimRetry(): void {
