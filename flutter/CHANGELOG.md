@@ -1,11 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.4.0
 
 Full-bleed media backgrounds, looping muted MP4 video, overlays, and vertical content levels for full-screen and modal pop-ups.
 - Added `PopupVideo`, `PopupOverlay`, `PopupFullscreenBackground`, `PopupContentLevel`, and lossless parse-only models for web-only fields (`webLayout`, `webSize`, `webContentLevel`, `webImage`, `buttons[].webAction`, `image.webTapAction`).
 - Added `PopupMediaView`, `PopupVideoPlayer` (backed by `video_player`, muted, looping, autoplaying, with automatic fallback to the still image on error), and `PopupOverlayLayer` (solid or linear gradient from structured fields).
 - Replaced the split full-screen layout with a full-bleed media/overlay layout positioned by `contentLevel`, and updated media-backed modals to sit over full-bleed media + overlay with light secondary button contrast.
+- Published as `optikpi_inapp` from `gamingcrafts/optikpi-inapp-sdk` (tag `flutter-v0.4.0`). First release that depends on `video_player` (native plugin).
 
 ## 0.3.1
 
