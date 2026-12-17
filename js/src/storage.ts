@@ -527,7 +527,8 @@ export type EventQueueOptions = {
 
 export type EnqueueFlushHint = {
   client: PopupClient;
-  context: RequestContext;
+  owner: { workspaceId: string; playerId: string };
+  resolveContext: () => RequestContext | null;
   onAuthFailure?: () => void;
   isEligible?: () => boolean;
 };
@@ -717,15 +718,17 @@ export class EventQueue {
       for (const item of pending) {
         const enqueued = this.enqueue(item.event, item.owner, item.flushHint);
         if (enqueued && item.flushHint) {
-          this.scheduleFlush(
-            item.flushHint.client,
-            item.flushHint.context,
-            item.flushHint.onAuthFailure,
-            item.flushHint.isEligible
-          );
+          this.scheduleFlushAfterEnqueue(item.flushHint);
         }
       }
     }, MUTATION_LOCK_RETRY_DELAY_MS);
+  }
+
+  scheduleFlushAfterEnqueue(hint: EnqueueFlushHint): void {
+    if (hint.isEligible && !hint.isEligible()) return;
+    const context = hint.resolveContext();
+    if (!context) return;
+    this.scheduleFlush(hint.client, context, hint.onAuthFailure, hint.isEligible);
   }
 
   scheduleFlush(
@@ -953,10 +956,15 @@ export class EventQueue {
           return;
         }
 
-        await withAsyncStorageLock(this.storage, () => {
-          this.commitQueueWithoutSentIds(sentIds);
-        });
-        for (const id of sentIds) this.inflightIds.delete(id);
+        try {
+          await withAsyncStorageLock(this.storage, () => {
+            this.commitQueueWithoutSentIds(sentIds);
+          });
+        } catch (error) {
+          logDebug('event queue cleanup failed after send, will retry removal', error);
+        } finally {
+          for (const id of sentIds) this.inflightIds.delete(id);
+        }
       }
     } finally {
       this.inflightSendAbort = null;

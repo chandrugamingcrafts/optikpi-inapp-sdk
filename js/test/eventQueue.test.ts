@@ -812,7 +812,8 @@ describe('ShownStore cross-tab sync', () => {
     expect(
       queue.enqueue(click, ctxPlayer1, {
         client,
-        context: ctxPlayer1,
+        owner: { workspaceId: ctxPlayer1.workspaceId, playerId: ctxPlayer1.playerId },
+        resolveContext: () => ctxPlayer1,
         isEligible: () => true
       })
     ).toBe(false);
@@ -821,6 +822,49 @@ describe('ShownStore cross-tab sync', () => {
     await vi.advanceTimersByTimeAsync(50);
     await vi.advanceTimersByTimeAsync(2000);
     expect(fetchMock).toHaveBeenCalledTimes(1);
+    vi.useRealTimers();
+  });
+
+  it('rebinds flush context when a deferred enqueue succeeds after token refresh', async () => {
+    vi.useFakeTimers();
+    const backing = createMemoryStorage();
+    let lockBusy = true;
+    const lockHeldAt = Date.now();
+    const storage: StorageAdapter = {
+      getItem: (k) => {
+        if (k === 'optikpi_inapp.lock' && lockBusy) return `${lockHeldAt}-busy`;
+        return backing.getItem(k);
+      },
+      setItem: (k, v) => backing.setItem(k, v),
+      removeItem: (k) => backing.removeItem(k)
+    };
+    let activeContext: RequestContext = ctxPlayer1;
+    const fetchMock = vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response(null, { status: 204 }));
+    const client = new PopupClient(fetchMock);
+    const queue = new EventQueue({ storage, debounceMs: 2000 });
+    const click: PopupEvent = {
+      trackingId: 'trk_rebind',
+      type: 'click',
+      at: '2026-10-28T09:20:02.000Z',
+      buttonIndex: 0
+    };
+
+    expect(
+      queue.enqueue(click, ctxPlayer1, {
+        client,
+        owner: { workspaceId: ctxPlayer1.workspaceId, playerId: ctxPlayer1.playerId },
+        resolveContext: () => activeContext,
+        isEligible: () => true
+      })
+    ).toBe(false);
+
+    activeContext = { ...ctxPlayer1, playerToken: 'tok-refreshed' };
+    lockBusy = false;
+    await vi.advanceTimersByTimeAsync(50);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const headers = fetchMock.mock.calls[0]?.[1]?.headers as Record<string, string>;
+    expect(headers['x-player-token']).toBe('tok-refreshed');
     vi.useRealTimers();
   });
 
@@ -852,6 +896,46 @@ describe('ShownStore cross-tab sync', () => {
     await vi.advanceTimersByTimeAsync(50);
     expect(queue.size).toBe(1);
     vi.useRealTimers();
+  });
+
+  it('clears in-flight ids when queue cleanup cannot acquire the mutex', async () => {
+    const backing = createMemoryStorage();
+    let lockBusy = false;
+    const lockHeldAt = Date.now();
+    const storage: StorageAdapter = {
+      getItem: (k) => {
+        if (k === 'optikpi_inapp.lock' && lockBusy) return `${lockHeldAt}-busy`;
+        return backing.getItem(k);
+      },
+      setItem: (k, v) => {
+        if (k === 'optikpi_inapp.lock' && lockBusy) return;
+        backing.setItem(k, v);
+      },
+      removeItem: (k) => backing.removeItem(k)
+    };
+    const queue = new EventQueue({ storage });
+    queue.enqueue(
+      { trackingId: 'trk_stuck', type: 'impression', at: '2026-10-28T09:20:01.000Z' },
+      ctxPlayer1
+    );
+    expect(queue.size).toBe(1);
+
+    let sendCount = 0;
+    const fetchMock = vi.fn<typeof globalThis.fetch>().mockImplementation(async () => {
+      sendCount += 1;
+      if (sendCount === 1) lockBusy = true;
+      return new Response(null, { status: 204 });
+    });
+    const client = new PopupClient(fetchMock);
+
+    await expect(queue.flush(client, ctxPlayer1)).resolves.toBeUndefined();
+    expect(queue.size).toBe(1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    lockBusy = false;
+    await queue.flush(client, ctxPlayer1);
+    expect(queue.size).toBe(0);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it('retries releaseShown when the storage mutex is busy', async () => {

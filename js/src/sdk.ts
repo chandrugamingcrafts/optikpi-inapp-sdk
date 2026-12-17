@@ -80,8 +80,10 @@ export class OptikpiInAppController {
     }
   };
 
-  private readonly handlePageHide = (): void => {
+  private readonly handlePageHide = (event: Event): void => {
     if (!this.context || !this.client || this.authPaused) return;
+    if (event instanceof PageTransitionEvent && event.persisted) return;
+    this.cancelPendingImpression();
     void this.flushEvents({ keepalive: true });
   };
 
@@ -560,37 +562,30 @@ export class OptikpiInAppController {
 
   private trackEvent(event: PopupEvent, ownerContext: RequestContext): void {
     try {
-      const flushContext = this.activeContextForOwner(ownerContext);
+      const owner = {
+        workspaceId: ownerContext.workspaceId,
+        playerId: ownerContext.playerId
+      };
       const flushHint =
-        this.client && !this.authPaused && flushContext
+        this.client && !this.authPaused
           ? {
               client: this.client,
-              context: flushContext,
+              owner,
+              resolveContext: () => this.activeContextForOwner(ownerContext),
               onAuthFailure: () => {
-                if (this.context === flushContext) {
+                if (this.activeContextForOwner(ownerContext)) {
                   this.pauseAuthentication();
                 }
               },
-              isEligible: () => !this.authPaused && this.context === flushContext
+              isEligible: () =>
+                !this.authPaused && this.activeContextForOwner(ownerContext) !== null
             }
           : undefined;
 
-      const enqueued = this.eventQueue.enqueue(
-        event,
-        {
-          workspaceId: ownerContext.workspaceId,
-          playerId: ownerContext.playerId
-        },
-        flushHint
-      );
+      const enqueued = this.eventQueue.enqueue(event, owner, flushHint);
       if (!enqueued || !flushHint) return;
 
-      this.eventQueue.scheduleFlush(
-        flushHint.client,
-        flushHint.context,
-        flushHint.onAuthFailure,
-        flushHint.isEligible
-      );
+      this.eventQueue.scheduleFlushAfterEnqueue(flushHint);
     } catch (error) {
       // Tracking/persistence failures must not abort URL or custom CTA actions.
       logDebug('trackEvent failed', error);

@@ -842,6 +842,48 @@ describe('PopupClient & fetch lifecycle', () => {
     sdk.logout();
   });
 
+  it('releases shown when pagehide happens before the second paint frame', async () => {
+    const storage = createMemoryStorage();
+    const paintFrames = createSyncDoubleRaf();
+    const fetchMock = vi.fn<typeof globalThis.fetch>().mockImplementation(async (url) => {
+      if (String(url).endsWith('/v1/inapp/popups')) {
+        return new Response(
+          JSON.stringify({
+            popups: [
+              {
+                id: 'pop_unload',
+                trackingId: 'trk_unload',
+                createdAt: '2026-10-29T10:00:00Z',
+                content: { version: 1, layout: 'modal', size: 'md', title: 'Unload' }
+              }
+            ],
+            nextCheckAfterSec: 60
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(null, { status: 204 });
+    });
+
+    const sdk = new OptikpiInAppController({
+      storage,
+      requestAnimationFrame: paintFrames.requestAnimationFrame,
+      cancelAnimationFrame: paintFrames.cancelAnimationFrame
+    });
+    await sdk.init({
+      apiKey: 'key',
+      playerToken: makeToken('p1', 'w1'),
+      baseUrl: 'https://dev.optikpi.com/apigw',
+      fetch: fetchMock
+    });
+    expect(document.querySelector('[data-optikpi-inapp-host]')).not.toBeNull();
+
+    window.dispatchEvent(new Event('pagehide'));
+    paintFrames.flushFrames();
+    expect(storage.getItem('optikpi_inapp.shown') ?? '').not.toContain('pop_unload');
+    sdk.logout();
+  });
+
   it('does not persist shown or impression when logout happens before the first painted frame', async () => {
     const storage = createMemoryStorage();
     const paintFrames = createSyncDoubleRaf();
