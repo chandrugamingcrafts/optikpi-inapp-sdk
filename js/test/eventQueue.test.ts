@@ -192,6 +192,83 @@ describe('EventQueue', () => {
     expect(queue.size).toBe(0);
   });
 
+  it('sends memory-only orphans before persisted events in keepalive remainder dispatch', async () => {
+    const backing = createMemoryStorage();
+    let lockBusy = false;
+    let lockHeldAt = 0;
+    const storage: StorageAdapter = {
+      getItem: (k) => {
+        if (k === 'optikpi_inapp.lock' && lockBusy) return `${lockHeldAt}-busy`;
+        return backing.getItem(k);
+      },
+      setItem: (k, v) => backing.setItem(k, v),
+      removeItem: (k) => backing.removeItem(k)
+    };
+    const queue = new EventQueue({ storage, batchSize: 50 });
+    for (let i = 0; i < 100; i += 1) {
+      queue.enqueue(
+        { trackingId: `trk_${i}`, type: 'impression', at: '2026-10-28T09:20:01.000Z' },
+        ctxPlayer1
+      );
+    }
+
+    let resolveFirst!: (value: Response) => void;
+    const firstGate = new Promise<Response>((resolve) => {
+      resolveFirst = resolve;
+    });
+    const payloads: Array<{ events: PopupEvent[]; keepalive?: boolean }> = [];
+    const fetchMock = vi.fn<typeof globalThis.fetch>().mockImplementation(async (_url, init) => {
+      payloads.push({
+        events: (JSON.parse(init?.body as string) as { events: PopupEvent[] }).events,
+        keepalive: init?.keepalive
+      });
+      if (payloads.length === 1) return firstGate;
+      return new Response(null, { status: 204 });
+    });
+    const client = new PopupClient(fetchMock);
+
+    const first = queue.flush(client, ctxPlayer1);
+    await Promise.resolve();
+
+    const click: PopupEvent = {
+      trackingId: 'trk_orphan_first',
+      type: 'click',
+      at: '2026-10-28T09:20:02.000Z',
+      buttonIndex: 0
+    };
+    lockBusy = true;
+    lockHeldAt = Date.now();
+    expect(
+      queue.enqueue(click, ctxPlayer1, {
+        client,
+        owner: { workspaceId: ctxPlayer1.workspaceId, playerId: ctxPlayer1.playerId },
+        resolveContext: () => ctxPlayer1,
+        isEligible: () => true
+      })
+    ).toBe(false);
+    queue.prepareForUnloadFlush();
+    lockBusy = false;
+
+    void queue.flush(client, ctxPlayer1, { keepalive: true });
+    await Promise.resolve();
+
+    const orphanKeepalive = payloads.find(
+      (p) => p.keepalive === true && p.events.some((e) => e.trackingId === 'trk_orphan_first')
+    );
+    expect(orphanKeepalive).toBeDefined();
+    expect(orphanKeepalive!.events).toEqual([
+      {
+        trackingId: 'trk_orphan_first',
+        type: 'click',
+        at: '2026-10-28T09:20:02.000Z',
+        buttonIndex: 0
+      }
+    ]);
+
+    resolveFirst(new Response(null, { status: 204 }));
+    await first;
+  });
+
   it('uses keepalive on later batches after an overlapping keepalive flush starts', async () => {
     const storage = createMemoryStorage();
     const queue = new EventQueue({ storage, batchSize: 50 });
@@ -830,6 +907,39 @@ describe('ShownStore cross-tab sync', () => {
     store.dispose();
   });
 
+  it('retries releaseShown when persisting the removal fails', async () => {
+    vi.useFakeTimers();
+    const data = new Map<string, string>();
+    let failShownWrite = false;
+    const storage: StorageAdapter = {
+      getItem: (k) => data.get(k) ?? null,
+      setItem: (k, v) => {
+        if (failShownWrite && k === ShownStore.STORAGE_KEY) {
+          throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+        }
+        data.set(k, v);
+      },
+      removeItem: (k) => {
+        data.delete(k);
+      }
+    };
+    const store = new ShownStore(storage);
+
+    expect(store.claimShown('pop_rel')).toBe('won');
+    expect(store.has('pop_rel')).toBe(true);
+
+    failShownWrite = true;
+    store.releaseShown('pop_rel');
+    expect(data.get(ShownStore.STORAGE_KEY) ?? '').toContain('pop_rel');
+
+    failShownWrite = false;
+    await vi.advanceTimersByTimeAsync(50);
+    expect(data.get(ShownStore.STORAGE_KEY) ?? '').not.toContain('pop_rel');
+    expect(store.claimShown('pop_rel')).toBe('won');
+    store.dispose();
+    vi.useRealTimers();
+  });
+
   it('keeps a session claim when persisting the shown id fails', () => {
     const data = new Map<string, string>();
     const storage: StorageAdapter = {
@@ -985,11 +1095,11 @@ describe('ShownStore cross-tab sync', () => {
     await queue.flush(client, ctxPlayer1, { keepalive: true });
     await queue.flush(client, ctxPlayer1, { keepalive: true });
 
-    expect(calls).toBe(2);
-    const secondBody = JSON.parse(fetchMock.mock.calls[1]?.[1]?.body as string) as {
-      events: PopupEvent[];
-    };
-    expect(secondBody.events.some((e) => e.type === 'click')).toBe(true);
+    expect(calls).toBe(3);
+    const clickBody = fetchMock.mock.calls
+      .map((call) => JSON.parse(call[1]?.body as string) as { events: PopupEvent[] })
+      .find((body) => body.events.some((e) => e.type === 'click'));
+    expect(clickBody).toBeDefined();
   });
 
   it('persists deferred events during prepareForUnloadFlush even when send is ineligible', async () => {

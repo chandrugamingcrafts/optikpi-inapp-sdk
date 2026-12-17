@@ -454,6 +454,60 @@ describe('PopupClient & fetch lifecycle', () => {
     sdk.logout();
   });
 
+  it('pauses on auth failure from an overlapping fetch without a token change', async () => {
+    vi.useFakeTimers();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const storage = createMemoryStorage();
+    let resolveInit!: (value: Response) => void;
+    let resolveOverlap!: (value: Response) => void;
+    const initResponse = new Promise<Response>((resolve) => {
+      resolveInit = resolve;
+    });
+    const overlapResponse = new Promise<Response>((resolve) => {
+      resolveOverlap = resolve;
+    });
+    let popupGets = 0;
+    const fetchMock = vi.fn<typeof globalThis.fetch>().mockImplementation((url) => {
+      const urlStr = String(url);
+      if (!urlStr.endsWith('/v1/inapp/popups')) {
+        return Promise.resolve(new Response(null, { status: 204 }));
+      }
+      popupGets += 1;
+      if (popupGets === 1) return initResponse;
+      if (popupGets === 2) return overlapResponse;
+      return Promise.resolve(
+        new Response(JSON.stringify({ popups: [], nextCheckAfterSec: 60 }), { status: 200 })
+      );
+    });
+
+    const sdk = new OptikpiInAppController({ storage });
+    const initPromise = sdk.init({
+      apiKey: 'key',
+      playerToken: makeToken('p1', 'w1'),
+      baseUrl: 'https://dev.optikpi.com/apigw',
+      fetch: fetchMock
+    });
+    await Promise.resolve();
+    Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+    await Promise.resolve();
+    expect(popupGets).toBe(2);
+
+    resolveInit(new Response('', { status: 403 }));
+    await vi.waitFor(() => {
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining('fetch refused with 403; pausing until new playerToken')
+      );
+    });
+
+    resolveOverlap(
+      new Response(JSON.stringify({ popups: [], nextCheckAfterSec: 60 }), { status: 200 })
+    );
+    await initPromise;
+    sdk.logout();
+    vi.useRealTimers();
+  });
+
   it('does not block popup delivery on a stalled event ingest during init', async () => {
     const storage = createMemoryStorage();
     storage.setItem(

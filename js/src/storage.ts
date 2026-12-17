@@ -481,7 +481,12 @@ export class ShownStore {
           const entries = this.readPruneMaybePersist();
           entries.delete(id);
           this.cache = new Set(this.entryIds(entries));
-          this.writeEntries(entries);
+          if (!this.writeEntries(entries)) {
+            this.pendingReleaseIds.add(id);
+            this.scheduleReleaseRetry();
+            this.cache = null;
+            return;
+          }
           this.pendingReleaseIds.delete(id);
         },
         () => {
@@ -960,12 +965,37 @@ export class EventQueue {
     return request.isEligible !== undefined && !request.isEligible();
   }
 
+  /** Fire-and-forget keepalive POSTs for memory-only orphans (unload cannot wait on storage). */
+  private dispatchKeepaliveOrphanBatches(request: FlushRequest): void {
+    const { client, context } = request;
+    for (;;) {
+      const orphanEvents = this.takeKeepaliveOrphansFor(context, this.batchSize);
+      if (orphanEvents.length === 0) return;
+      void client
+        .sendEvents(context, orphanEvents, { keepalive: true })
+        .catch((error: unknown) => {
+          this.restoreKeepaliveOrphans(context, orphanEvents);
+          if (error instanceof PopupHttpError && error.isAuthFailure) {
+            if (this.keepaliveAuthIsObsolete(request)) {
+              logDebug('keepalive orphan auth failure ignored for obsolete context', error);
+              return;
+            }
+            logDebug(`keepalive orphan refused (${error.status}), pausing`);
+            request.onAuthFailure?.(error);
+            return;
+          }
+          logDebug('keepalive orphan batch failed, will retry later', error);
+        });
+    }
+  }
+
   /**
    * Synchronously starts a keepalive POST for queued events that are not already
    * in the in-flight batch, so unload does not depend on the pending request surviving.
    */
   private dispatchKeepaliveRemainder(request: FlushRequest): void {
     const { client, context } = request;
+    this.dispatchKeepaliveOrphanBatches(request);
     const extras = this.readQueue().filter(
       (item) =>
         item.workspaceId === context.workspaceId &&
@@ -973,10 +1003,8 @@ export class EventQueue {
         !this.inflightIds.has(item.id)
     );
     const batch = extras.slice(0, this.batchSize);
-    const orphanRoom = Math.max(0, this.batchSize - batch.length);
-    const orphanEvents = orphanRoom > 0 ? this.takeKeepaliveOrphansFor(context, orphanRoom) : [];
-    const events = [...batch.map((item) => item.event), ...orphanEvents];
-    if (events.length === 0) return;
+    if (batch.length === 0) return;
+    const events = batch.map((item) => item.event);
     for (const item of batch) {
       this.inflightIds.add(item.id);
       this.handedOffIds.add(item.id);
@@ -992,9 +1020,6 @@ export class EventQueue {
         }
       })
       .catch((error: unknown) => {
-        if (orphanEvents.length > 0) {
-          this.restoreKeepaliveOrphans(context, orphanEvents);
-        }
         for (const id of sentIds) this.handedOffIds.delete(id);
         if (error instanceof PopupHttpError && error.isAuthFailure) {
           if (this.keepaliveAuthIsObsolete(request)) {
@@ -1056,8 +1081,11 @@ export class EventQueue {
     };
 
     try {
-      if (matching.length === 0) {
+      if (shouldUseKeepalive()) {
         await sendOrphanBatches();
+      }
+
+      if (matching.length === 0) {
         return;
       }
 

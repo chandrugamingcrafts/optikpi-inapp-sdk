@@ -407,11 +407,9 @@ export class OptikpiInAppController {
       this.presentPopup(candidate, currentContext);
     } catch (error) {
       if (error instanceof PopupHttpError && error.isAuthFailure) {
-        // Ignore auth failures from obsolete in-flight requests after token/context replacement.
-        if (
-          this.context === currentContext &&
-          fetchGeneration === this.popupFetchGeneration
-        ) {
+        // Stale response bodies are dropped by generation, but auth refusal still
+        // pauses when this request's session is current (overlap without token change).
+        if (this.context === currentContext) {
           this.pauseAuthentication(
             `fetch refused with ${error.status}; pausing until new playerToken`
           );
