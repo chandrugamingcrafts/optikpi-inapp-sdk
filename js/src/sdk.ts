@@ -82,9 +82,9 @@ export class OptikpiInAppController {
   };
 
   private readonly handlePageHide = (event: Event): void => {
-    if (!this.context || !this.client || this.authPaused) return;
     if (event instanceof PageTransitionEvent && event.persisted) return;
     this.cancelPendingImpression();
+    if (!this.context || !this.client || this.authPaused) return;
     this.eventQueue.prepareForUnloadFlush();
     void this.flushEvents({ keepalive: true });
   };

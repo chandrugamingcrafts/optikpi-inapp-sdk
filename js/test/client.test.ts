@@ -842,6 +842,54 @@ describe('PopupClient & fetch lifecycle', () => {
     sdk.logout();
   });
 
+  it('releases shown on pagehide before paint even when ingest auth is paused', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const storage = createMemoryStorage();
+    const paintFrames = createSyncDoubleRaf();
+    const fetchMock = vi.fn<typeof globalThis.fetch>().mockImplementation(async (url) => {
+      if (String(url).endsWith('/v1/inapp/popups')) {
+        return new Response(
+          JSON.stringify({
+            popups: [
+              {
+                id: 'pop_auth_pause',
+                trackingId: 'trk_auth_pause',
+                createdAt: '2026-10-29T10:00:00Z',
+                content: { version: 1, layout: 'modal', size: 'md', title: 'Paused' }
+              }
+            ],
+            nextCheckAfterSec: 60
+          }),
+          { status: 200 }
+        );
+      }
+      if (String(url).endsWith('/ingest/popup')) {
+        return new Response('', { status: 403 });
+      }
+      return new Response(null, { status: 204 });
+    });
+
+    const sdk = new OptikpiInAppController({
+      storage,
+      requestAnimationFrame: paintFrames.requestAnimationFrame,
+      cancelAnimationFrame: paintFrames.cancelAnimationFrame
+    });
+    await sdk.init({
+      apiKey: 'key',
+      playerToken: makeToken('p1', 'w1'),
+      baseUrl: 'https://dev.optikpi.com/apigw',
+      fetch: fetchMock
+    });
+    expect(storage.getItem('optikpi_inapp.shown') ?? '').toContain('pop_auth_pause');
+
+    window.dispatchEvent(new Event('pagehide'));
+    paintFrames.flushFrames();
+    expect(storage.getItem('optikpi_inapp.shown') ?? '').not.toContain('pop_auth_pause');
+    sdk.logout();
+    vi.useRealTimers();
+  });
+
   it('releases shown when pagehide happens before the second paint frame', async () => {
     const storage = createMemoryStorage();
     const paintFrames = createSyncDoubleRaf();

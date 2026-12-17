@@ -621,6 +621,51 @@ describe('ShownStore cross-tab sync', () => {
     store.dispose();
   });
 
+  it('sends restored orphans on an ordinary flush after keepalive recovery', async () => {
+    const backing = createMemoryStorage();
+    let lockBusy = false;
+    const lockHeldAt = Date.now();
+    const storage: StorageAdapter = {
+      getItem: (k) => {
+        if (k === 'optikpi_inapp.lock' && lockBusy) return `${lockHeldAt}-busy`;
+        return backing.getItem(k);
+      },
+      setItem: (k, v) => backing.setItem(k, v),
+      removeItem: (k) => backing.removeItem(k)
+    };
+    const queue = new EventQueue({ storage });
+    queue.enqueue(
+      { trackingId: 'trk_imp', type: 'impression', at: '2026-10-28T09:20:01.000Z' },
+      ctxPlayer1
+    );
+    lockBusy = true;
+    queue.enqueue(
+      {
+        trackingId: 'trk_click',
+        type: 'click',
+        at: '2026-10-28T09:20:02.000Z',
+        buttonIndex: 0
+      },
+      ctxPlayer1
+    );
+    queue.prepareForUnloadFlush();
+
+    let calls = 0;
+    const fetchMock = vi.fn<typeof globalThis.fetch>().mockImplementation(async () => {
+      calls += 1;
+      if (calls === 1) throw new Error('offline');
+      return new Response(null, { status: 204 });
+    });
+    const client = new PopupClient(fetchMock);
+
+    await queue.flush(client, ctxPlayer1, { keepalive: true });
+    await queue.flush(client, ctxPlayer1);
+    const secondBody = JSON.parse(fetchMock.mock.calls[1]?.[1]?.body as string) as {
+      events: PopupEvent[];
+    };
+    expect(secondBody.events.some((e) => e.type === 'click')).toBe(true);
+  });
+
   it('does not acquire the mutex while another tab holds an active lock', () => {
     const backing = createMemoryStorage();
     backing.setItem('optikpi_inapp.lock', `${Date.now()}-other-tab`);

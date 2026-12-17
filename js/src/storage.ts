@@ -83,15 +83,20 @@ function mutationLockIsExpired(value: string | null): boolean {
 
 /** Acquire only when the lock is missing/expired and still matches the observed snapshot (CAS). */
 function tryAcquireMutationLock(storage: StorageAdapter, token: string): boolean {
-  const observed = storage.getItem(MUTATION_LOCK_KEY);
-  if (!mutationLockIsExpired(observed)) {
-    return false;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const observed = storage.getItem(MUTATION_LOCK_KEY);
+    if (!mutationLockIsExpired(observed)) {
+      return false;
+    }
+    if (storage.getItem(MUTATION_LOCK_KEY) !== observed) {
+      continue;
+    }
+    storage.setItem(MUTATION_LOCK_KEY, token);
+    if (storage.getItem(MUTATION_LOCK_KEY) === token) {
+      return true;
+    }
   }
-  if (storage.getItem(MUTATION_LOCK_KEY) !== observed) {
-    return false;
-  }
-  storage.setItem(MUTATION_LOCK_KEY, token);
-  return storage.getItem(MUTATION_LOCK_KEY) === token;
+  return false;
 }
 
 function releaseMutationLock(storage: StorageAdapter, token: string): void {
@@ -109,10 +114,6 @@ function releaseMutationLock(storage: StorageAdapter, token: string): void {
  * caller can refuse the mutation rather than racing the lock holder.
  */
 function withSyncStorageLock<T>(storage: StorageAdapter, fn: () => T, onBusy?: () => T): T {
-  if (tabMutationDepth > 0 && tabMutationToken) {
-    return fn();
-  }
-
   const token = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
   let sawBusy = false;
   for (let attempt = 0; attempt < MUTATION_LOCK_ATTEMPTS; attempt++) {
@@ -744,10 +745,12 @@ export class EventQueue {
   }
 
   private restoreKeepaliveOrphans(context: RequestContext, events: PopupEvent[]): void {
+    const owner = { workspaceId: context.workspaceId, playerId: context.playerId };
     for (const event of events) {
+      if (this.enqueue(event, owner)) continue;
       this.keepaliveOrphanEvents.push({
-        workspaceId: context.workspaceId,
-        playerId: context.playerId,
+        workspaceId: owner.workspaceId,
+        playerId: owner.playerId,
         event
       });
     }
@@ -1028,31 +1031,26 @@ export class EventQueue {
     this.inflightContext = context;
 
     try {
-      if (matching.length === 0 && useKeepalive) {
+      if (matching.length === 0) {
         const orphanEvents = this.takeKeepaliveOrphansFor(context);
-        if (orphanEvents.length > 0) {
-          if (isEligible && !isEligible()) return;
-          const sendOptions = {
-            ...(options ?? {}),
-            keepalive: true,
-            signal: sendAbort.signal
-          };
-          try {
-            await client.sendEvents(context, orphanEvents, sendOptions);
-          } catch (error) {
-            this.keepaliveOrphanEvents.push(
-              ...orphanEvents.map((event) => ({
-                workspaceId: context.workspaceId,
-                playerId: context.playerId,
-                event
-              }))
-            );
-            if (error instanceof PopupHttpError && error.isAuthFailure) {
-              logDebug(`event send refused (${error.status}), pausing`);
-              throw error;
-            }
-            logDebug('event send failed, will retry later', error);
+        if (orphanEvents.length === 0) return;
+        if (isEligible && !isEligible()) {
+          this.restoreKeepaliveOrphans(context, orphanEvents);
+          return;
+        }
+        const sendOptions = {
+          ...(useKeepalive ? { ...options, keepalive: true } : options),
+          signal: sendAbort.signal
+        };
+        try {
+          await client.sendEvents(context, orphanEvents, sendOptions);
+        } catch (error) {
+          this.restoreKeepaliveOrphans(context, orphanEvents);
+          if (error instanceof PopupHttpError && error.isAuthFailure) {
+            logDebug(`event send refused (${error.status}), pausing`);
+            throw error;
           }
+          logDebug('event send failed, will retry later', error);
         }
         return;
       }
@@ -1073,8 +1071,7 @@ export class EventQueue {
           signal: sendAbort.signal
         };
         let payload = batch.map((item) => item.event);
-        const orphansTaken =
-          useKeepalive && start === 0 ? this.takeKeepaliveOrphansFor(context) : [];
+        const orphansTaken = start === 0 ? this.takeKeepaliveOrphansFor(context) : [];
         if (orphansTaken.length > 0) {
           payload = [...payload, ...orphansTaken];
         }
