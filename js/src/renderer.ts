@@ -374,11 +374,12 @@ export function renderModalPopup(
     modal.appendChild(closeBtn);
   }
 
-  // Content area (webContentLevel: 1 = top, 2 = bottom)
+  // Content area (webContentLevel: 1 = top, 2 = center, 3 = bottom)
   const contentEl = doc.createElement('div');
   contentEl.className = 'optikpi-content';
   contentEl.setAttribute('data-testid', 'optikpi-content');
-  contentEl.style.justifyContent = popup.contentLevel === 1 ? 'flex-start' : 'flex-end';
+  contentEl.style.justifyContent =
+    popup.contentLevel === 1 ? 'flex-start' : popup.contentLevel === 2 ? 'center' : 'flex-end';
 
   const contentInner = doc.createElement('div');
   contentInner.className = 'optikpi-content-inner';
