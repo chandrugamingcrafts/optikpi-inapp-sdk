@@ -308,6 +308,80 @@ describe('EventQueue', () => {
     expect(queue.size).toBe(0);
   });
 
+  it('drains memory-only orphans on an ordinary flush when the persistent queue is empty', async () => {
+    const backing = createMemoryStorage();
+    let lockBusy = true;
+    let lockHeldAt = Date.now();
+    const storage: StorageAdapter = {
+      getItem: (k) => {
+        if (k === 'optikpi_inapp.lock' && lockBusy) return `${lockHeldAt}-busy`;
+        return backing.getItem(k);
+      },
+      setItem: (k, v) => backing.setItem(k, v),
+      removeItem: (k) => backing.removeItem(k)
+    };
+    const queue = new EventQueue({ storage });
+    const fetchMock = vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response(null, { status: 204 }));
+    const client = new PopupClient(fetchMock);
+    const click: PopupEvent = {
+      trackingId: 'trk_orphan_only',
+      type: 'click',
+      at: '2026-10-28T09:20:02.000Z',
+      buttonIndex: 0
+    };
+
+    expect(
+      queue.enqueue(click, ctxPlayer1, {
+        client,
+        owner: { workspaceId: ctxPlayer1.workspaceId, playerId: ctxPlayer1.playerId },
+        resolveContext: () => ctxPlayer1,
+        isEligible: () => true
+      })
+    ).toBe(false);
+    queue.prepareForUnloadFlush();
+    lockBusy = false;
+    expect(queue.size).toBe(0);
+
+    await queue.flush(client, ctxPlayer1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const body = JSON.parse(fetchMock.mock.calls[0]?.[1]?.body as string) as { events: PopupEvent[] };
+    expect(body.events.some((e) => e.trackingId === 'trk_orphan_only')).toBe(true);
+  });
+
+  it('stages write-failed enqueue payloads as keepalive orphans during unload preparation', async () => {
+    const backing = createMemoryStorage();
+    let failQueue = true;
+    const storage: StorageAdapter = {
+      getItem: (k) => backing.getItem(k),
+      setItem: (k, v) => {
+        if (failQueue && k === EventQueue.QUEUE_KEY) {
+          throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+        }
+        backing.setItem(k, v);
+      },
+      removeItem: (k) => backing.removeItem(k)
+    };
+    const fetchMock = vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response(null, { status: 204 }));
+    const client = new PopupClient(fetchMock);
+    const queue = new EventQueue({ storage });
+    const click: PopupEvent = {
+      trackingId: 'trk_write_fail',
+      type: 'click',
+      at: '2026-10-28T09:20:02.000Z',
+      buttonIndex: 0
+    };
+
+    expect(
+      queue.enqueue(click, ctxPlayer1, undefined, { onMutexBusy: 'keepaliveOrphan' })
+    ).toBe(false);
+    failQueue = false;
+
+    await queue.flush(client, ctxPlayer1, { keepalive: true });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const body = JSON.parse(fetchMock.mock.calls[0]?.[1]?.body as string) as { events: PopupEvent[] };
+    expect(body.events.some((e) => e.trackingId === 'trk_write_fail')).toBe(true);
+  });
+
   it('keeps failed batches queued and retries on the next flush', async () => {
     const storage = createMemoryStorage();
     const queue = new EventQueue({ storage });
@@ -905,6 +979,41 @@ describe('ShownStore cross-tab sync', () => {
     expect(storage.getItem(ShownStore.STORAGE_KEY) ?? '').not.toContain('pop_race');
     expect(store.has('pop_race')).toBe(false);
     store.dispose();
+  });
+
+  it('cancels a stale release retry when the same popup is claimed again', async () => {
+    vi.useFakeTimers();
+    const data = new Map<string, string>();
+    let failShownWrite = false;
+    const storage: StorageAdapter = {
+      getItem: (k) => data.get(k) ?? null,
+      setItem: (k, v) => {
+        if (failShownWrite && k === ShownStore.STORAGE_KEY) {
+          throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+        }
+        data.set(k, v);
+      },
+      removeItem: (k) => {
+        data.delete(k);
+      }
+    };
+    const store = new ShownStore(storage);
+
+    failShownWrite = true;
+    expect(store.claimShown('pop_reclaim')).toBe('won');
+    expect(data.has(ShownStore.STORAGE_KEY)).toBe(false);
+
+    store.releaseShown('pop_reclaim');
+
+    failShownWrite = false;
+    expect(store.claimShown('pop_reclaim')).toBe('won');
+    expect(data.get(ShownStore.STORAGE_KEY) ?? '').toContain('pop_reclaim');
+
+    await vi.advanceTimersByTimeAsync(50);
+    expect(data.get(ShownStore.STORAGE_KEY) ?? '').toContain('pop_reclaim');
+    expect(store.has('pop_reclaim')).toBe(true);
+    store.dispose();
+    vi.useRealTimers();
   });
 
   it('retries releaseShown when persisting the removal fails', async () => {

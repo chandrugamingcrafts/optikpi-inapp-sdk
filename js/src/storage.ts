@@ -352,6 +352,7 @@ export class ShownStore {
     }
     if (outcome === 'won') return 'won';
     if (outcome === 'unavailable') {
+      this.cancelPendingRelease(id);
       this.rememberSessionClaim(id);
       return 'won';
     }
@@ -372,6 +373,7 @@ export class ShownStore {
         const entries = this.readEntries();
         this.pruneEntries(entries);
         if (entries.has(id)) {
+          this.cancelPendingRelease(id);
           this.cache = new Set(this.entryIds(entries));
           return 'lost';
         }
@@ -380,6 +382,7 @@ export class ShownStore {
           const latest = this.readEntries();
           this.pruneEntries(latest);
           if (latest.has(id)) {
+            this.cancelPendingRelease(id);
             this.cache = new Set(this.entryIds(latest));
             return 'lost';
           }
@@ -396,7 +399,10 @@ export class ShownStore {
           }
           const verify = this.readEntries();
           this.cache = new Set(this.entryIds(verify));
-          if (verify.has(id)) return 'won';
+          if (verify.has(id)) {
+            this.cancelPendingRelease(id);
+            return 'won';
+          }
         } finally {
           this.releaseClaim(claimKey, token);
         }
@@ -500,6 +506,10 @@ export class ShownStore {
       this.scheduleReleaseRetry();
       this.cache = null;
     }
+  }
+
+  private cancelPendingRelease(id: string): void {
+    this.pendingReleaseIds.delete(id);
   }
 
   private scheduleReleaseRetry(): void {
@@ -703,6 +713,14 @@ export class EventQueue {
 
             if (!this.writeQueue([...queue, record])) {
               logDebug(`enqueue could not persist ${event.type} ${event.trackingId}`);
+              if (options?.onMutexBusy === 'keepaliveOrphan') {
+                this.keepaliveOrphanEvents.push({
+                  workspaceId: owner.workspaceId,
+                  playerId: owner.playerId,
+                  event
+                });
+                return false;
+              }
               this.scheduleEnqueueRetry(event, owner, flushHint);
               return false;
             }
@@ -1086,6 +1104,7 @@ export class EventQueue {
       }
 
       if (matching.length === 0) {
+        await sendOrphanBatches();
         return;
       }
 
