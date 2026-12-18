@@ -20,11 +20,18 @@ export { readPlayerTokenClaims } from './playerToken';
 export { clampNextCheckAfterSec, PopupClient, PopupHttpError } from './client';
 export { EventQueue, ShownStore, createSafeStorage } from './storage';
 export type { StorageAdapter, EventQueueOptions, ShownClaimResult } from './storage';
-export { renderModalPopup } from './renderer';
+export { renderImageOnlyPopup, renderModalPopup, renderWebPopup } from './renderer';
 export type { ModalHandle, ModalRenderCallbacks } from './renderer';
 export { SDK_HEADER_VALUE, SDK_VERSION } from './version';
 
-export { WEB_MODAL_SIZES, WEB_POPUP_LAYOUTS } from './types';
+export {
+  WEB_IMAGE_ONLY_SIZES,
+  WEB_MODAL_SIZES,
+  WEB_POPUP_LAYOUTS,
+  WEB_SDK_MODAL_MIN_HEIGHT_PX,
+  WEB_SDK_MODAL_WIDTH_PX,
+  supportsWebImageOnlyContentPosition
+} from './types';
 export type {
   InAppPopup,
   OptikpiActionEvent,

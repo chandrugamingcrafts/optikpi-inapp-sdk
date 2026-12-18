@@ -1,5 +1,13 @@
 import { parsePopupColor } from './parser';
-import type { ResolvedWebAction, ResolvedWebPopup } from './types';
+import {
+  supportsWebImageOnlyContentPosition,
+  WEB_SDK_MODAL_MIN_HEIGHT_PX,
+  WEB_SDK_MODAL_WIDTH_PX,
+  type ResolvedWebAction,
+  type ResolvedWebPopup,
+  type WebContentLevel,
+  type WebModalSize
+} from './types';
 
 export type ModalRenderCallbacks = {
   onButtonClick: (buttonIndex: number, action: ResolvedWebAction) => void;
@@ -13,17 +21,22 @@ export type ModalHandle = {
   destroy: () => void;
 };
 
-const MODAL_WIDTH_PX: Record<ResolvedWebPopup['size'], number> = {
-  sm: 400,
-  md: 560,
-  lg: 720
-};
+const MODAL_WIDTH_PX: Record<WebModalSize, number> = WEB_SDK_MODAL_WIDTH_PX;
 
-const MODAL_MIN_HEIGHT_PX: Record<ResolvedWebPopup['size'], number> = {
-  sm: 250,
-  md: 390,
-  lg: 500
-};
+const MODAL_MIN_HEIGHT_PX: Record<WebModalSize, number> = WEB_SDK_MODAL_MIN_HEIGHT_PX;
+
+function webImageOnlyAspectRatio(size: WebModalSize): string {
+  return size === 'lg' ? '16 / 9' : '4 / 5';
+}
+
+function imageOnlyBackdropClass(size: WebModalSize, contentLevel: WebContentLevel): string {
+  if (!supportsWebImageOnlyContentPosition(size)) {
+    return '';
+  }
+  if (contentLevel === 1) return 'optikpi-backdrop--align-start';
+  if (contentLevel === 2) return 'optikpi-backdrop--align-center';
+  return 'optikpi-backdrop--align-end';
+}
 
 function isDarkHex(hex: string): boolean {
   const clean = hex.replace('#', '');
@@ -156,6 +169,15 @@ const SHADOW_STYLES = `
   justify-content: center;
   padding: 16px;
 }
+.optikpi-backdrop--align-start {
+  align-items: flex-start;
+}
+.optikpi-backdrop--align-center {
+  align-items: center;
+}
+.optikpi-backdrop--align-end {
+  align-items: flex-end;
+}
 .optikpi-modal {
   position: relative;
   display: flex;
@@ -165,6 +187,10 @@ const SHADOW_STYLES = `
   max-width: calc(100vw - 32px);
   max-height: calc(100vh - 32px);
   box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.35);
+}
+.optikpi-modal--image-only {
+  flex: 0 0 auto;
+  min-height: 0;
 }
 .optikpi-media-stack {
   position: absolute;
@@ -294,11 +320,164 @@ const SHADOW_STYLES = `
 }
 `;
 
+/** Renders Web image-only pop-ups (tappable media card + optional close). */
+export function renderImageOnlyPopup(
+  popup: ResolvedWebPopup,
+  callbacks: ModalRenderCallbacks,
+  doc: Document = globalThis.document
+): ModalHandle {
+  if (popup.layout !== 'imageOnly') {
+    throw new Error('renderImageOnlyPopup expects layout imageOnly');
+  }
+
+  const host = doc.createElement('div');
+  host.setAttribute('data-optikpi-inapp-host', '');
+  const shadowRoot = host.attachShadow({ mode: 'open' });
+
+  const style = doc.createElement('style');
+  style.textContent = SHADOW_STYLES;
+  shadowRoot.appendChild(style);
+
+  const backdrop = doc.createElement('div');
+  backdrop.className = `optikpi-backdrop ${imageOnlyBackdropClass(popup.size, popup.contentLevel)}`.trim();
+  backdrop.setAttribute('data-testid', 'optikpi-backdrop');
+  backdrop.style.background = `rgba(0, 0, 0, ${popup.theme.overlayOpacity})`;
+
+  const modal = doc.createElement('div');
+  modal.className = 'optikpi-modal optikpi-modal--image-only';
+  modal.setAttribute('role', 'dialog');
+  modal.setAttribute('aria-modal', 'true');
+  modal.setAttribute('data-testid', 'optikpi-modal');
+  modal.setAttribute('data-layout', 'imageOnly');
+  modal.setAttribute('data-size', popup.size);
+  modal.setAttribute('data-content-level', String(popup.contentLevel));
+  modal.style.width = `${MODAL_WIDTH_PX[popup.size]}px`;
+  modal.style.aspectRatio = webImageOnlyAspectRatio(popup.size);
+  modal.style.borderRadius = `${popup.theme.radius}px`;
+  modal.style.background = 'transparent';
+
+  let destroyed = false;
+  let closeBtn: HTMLButtonElement | null = null;
+  const previousFocus = doc.activeElement instanceof HTMLElement ? doc.activeElement : null;
+
+  const destroy = () => {
+    if (destroyed) return;
+    destroyed = true;
+    doc.removeEventListener('keydown', onKeyDown);
+    host.remove();
+    if (previousFocus?.isConnected) previousFocus.focus();
+  };
+
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (destroyed) return;
+    if (event.key === 'Escape' && popup.close.show) {
+      event.preventDefault();
+      callbacks.onDismiss();
+    }
+  };
+
+  backdrop.addEventListener('click', (event) => {
+    if (event.target === backdrop && popup.close.tapOutsideToClose) {
+      callbacks.onDismiss();
+    }
+  });
+
+  const attachTap = (el: HTMLElement, label?: string) => {
+    if (!popup.imageTapAction) return;
+    attachTappableMedia(el, label, popup.imageTapAction, callbacks.onImageTap);
+  };
+
+  if (popup.video?.url) {
+    const stillImage = popup.image;
+    const posterUrl = popup.video.posterUrl?.trim() || stillImage?.url?.trim() || undefined;
+    let mediaHost: HTMLElement = modal;
+    if (stillImage?.url) {
+      const stack = doc.createElement('div');
+      stack.className = 'optikpi-media-stack';
+      const backingEl = createStillImageElement(doc, stillImage);
+      attachTap(backingEl, stillImage.alt);
+      stack.appendChild(backingEl);
+      modal.appendChild(stack);
+      mediaHost = stack;
+    }
+    const videoEl = doc.createElement('video');
+    videoEl.src = popup.video.url;
+    if (posterUrl) videoEl.poster = posterUrl;
+    videoEl.preload = 'auto';
+    videoEl.autoplay = true;
+    videoEl.muted = true;
+    videoEl.loop = popup.video.loop;
+    videoEl.playsInline = true;
+    videoEl.className = 'optikpi-media';
+    videoEl.setAttribute('data-testid', 'optikpi-video');
+    attachTap(videoEl, stillImage?.alt);
+    videoEl.addEventListener('error', () => {
+      if (!videoEl.isConnected) return;
+      videoEl.remove();
+    });
+    mediaHost.appendChild(videoEl);
+  } else if (popup.image?.url) {
+    const imgEl = createStillImageElement(doc, popup.image);
+    attachTap(imgEl, popup.image.alt);
+    modal.appendChild(imgEl);
+  }
+
+  if (popup.close.show) {
+    closeBtn = doc.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.setAttribute('aria-label', 'Close');
+    closeBtn.setAttribute('data-testid', 'optikpi-close');
+    closeBtn.className = `optikpi-close ${
+      popup.close.position === 'topLeft' ? 'optikpi-close-left' : 'optikpi-close-right'
+    }`;
+    closeBtn.style.background = 'rgba(0, 0, 0, 0.55)';
+    closeBtn.style.color = '#FFFFFF';
+    closeBtn.appendChild(createCloseIconSvg(doc));
+    closeBtn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      callbacks.onDismiss();
+    });
+    modal.appendChild(closeBtn);
+  }
+
+  backdrop.appendChild(modal);
+  shadowRoot.appendChild(backdrop);
+  doc.addEventListener('keydown', onKeyDown);
+  (doc.body ?? doc.documentElement).appendChild(host);
+
+  queueMicrotask(() => {
+    if (destroyed) return;
+    if (closeBtn) {
+      closeBtn.focus();
+      return;
+    }
+    const tappable = shadowRoot.querySelector<HTMLElement>('.optikpi-media-tappable');
+    tappable?.focus();
+  });
+
+  return { host, shadowRoot, destroy };
+}
+
+/** Dispatches to modal or image-only Web renderer. */
+export function renderWebPopup(
+  popup: ResolvedWebPopup,
+  callbacks: ModalRenderCallbacks,
+  doc: Document = globalThis.document
+): ModalHandle {
+  if (popup.layout === 'imageOnly') {
+    return renderImageOnlyPopup(popup, callbacks, doc);
+  }
+  return renderModalPopup(popup, callbacks, doc);
+}
+
 export function renderModalPopup(
   popup: ResolvedWebPopup,
   callbacks: ModalRenderCallbacks,
   doc: Document = globalThis.document
 ): ModalHandle {
+  if (popup.layout === 'imageOnly') {
+    return renderImageOnlyPopup(popup, callbacks, doc);
+  }
   const host = doc.createElement('div');
   host.setAttribute('data-optikpi-inapp-host', '');
   const shadowRoot = host.attachShadow({ mode: 'open' });

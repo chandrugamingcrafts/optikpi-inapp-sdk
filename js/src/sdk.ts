@@ -2,7 +2,7 @@ import { clampNextCheckAfterSec, DEFAULT_NEXT_CHECK_SEC, PopupClient, PopupHttpE
 import { logDebug, logWarn, setDebugEnabled } from './log';
 import { parsePopupContent, resolveWebPopup } from './parser';
 import { readPlayerTokenClaims } from './playerToken';
-import { renderModalPopup, type ModalHandle } from './renderer';
+import { renderWebPopup, type ModalHandle } from './renderer';
 import { EventQueue, ShownStore, type StorageAdapter } from './storage';
 import type {
   InAppPopup,
@@ -226,7 +226,7 @@ export class OptikpiInAppController {
     }
     this.closeActiveModal();
     const resolved = resolveWebPopup(content);
-    const handle = renderModalPopup(
+    const handle = renderWebPopup(
       resolved,
       {
         onButtonClick: (_index, action) => {
@@ -473,7 +473,7 @@ export class OptikpiInAppController {
 
     const resolved = resolveWebPopup(popup.content);
 
-    const handle = renderModalPopup(
+    const handle = renderWebPopup(
       resolved,
       {
         onButtonClick: (buttonIndex, action) => {

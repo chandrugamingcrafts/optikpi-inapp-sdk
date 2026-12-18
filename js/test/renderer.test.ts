@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { parsePopupContent, resolveWebPopup } from '../src/parser';
-import { renderModalPopup } from '../src/renderer';
+import { renderImageOnlyPopup, renderModalPopup, renderWebPopup } from '../src/renderer';
 import { OptikpiInAppController } from '../src/sdk';
 import type { StorageAdapter } from '../src/storage';
 import sampleFullscreenGif from './fixtures/sample-fullscreen-gif.json';
@@ -656,5 +656,68 @@ describe('Modal renderer (Shadow DOM)', () => {
     handle.destroy();
     expect(document.activeElement).toBe(trigger);
     trigger.remove();
+  });
+
+  it('renders image-only layout with close, tappable media, and lg 16:9 aspect', () => {
+    const content = parsePopupContent({
+      version: 1,
+      layout: 'imageOnly',
+      size: 'lg',
+      webLayout: 'imageOnly',
+      image: {
+        url: 'https://cdn.example/promo.png',
+        alt: 'Promo',
+        webTapAction: { type: 'url', value: 'https://example.com/promo', openInNewTab: false }
+      },
+      buttons: [],
+      close: { show: true, position: 'topRight', tapOutsideToClose: true }
+    })!;
+    const resolved = resolveWebPopup(content);
+    expect(resolved.layout).toBe('imageOnly');
+
+    const onImageTap = vi.fn();
+    const handle = renderWebPopup(resolved, {
+      onButtonClick: vi.fn(),
+      onImageTap,
+      onDismiss: vi.fn()
+    });
+
+    const modal = handle.shadowRoot.querySelector('[data-testid="optikpi-modal"]');
+    expect(modal?.getAttribute('data-layout')).toBe('imageOnly');
+    expect((modal as HTMLElement).style.aspectRatio).toBe('16 / 9');
+    expect(handle.shadowRoot.querySelector('[data-testid="optikpi-close"]')).not.toBeNull();
+    expect(handle.shadowRoot.querySelector('[data-testid="optikpi-content"]')).toBeNull();
+
+    const tappable = handle.shadowRoot.querySelector<HTMLElement>('.optikpi-media-tappable');
+    expect(tappable).not.toBeNull();
+    tappable!.click();
+    expect(onImageTap).toHaveBeenCalledWith({
+      type: 'url',
+      value: 'https://example.com/promo',
+      openInNewTab: false
+    });
+
+    handle.destroy();
+  });
+
+  it('renderImageOnlyPopup uses 4:5 aspect for medium', () => {
+    const resolved = resolveWebPopup(
+      parsePopupContent({
+        version: 1,
+        layout: 'imageOnly',
+        size: 'md',
+        image: { url: 'gradient:#111,#222', webTapAction: { type: 'url', value: 'https://a.test' } },
+        buttons: [],
+        close: { show: false, position: 'topRight', tapOutsideToClose: false }
+      })!
+    );
+    const handle = renderImageOnlyPopup(resolved, {
+      onButtonClick: vi.fn(),
+      onImageTap: vi.fn(),
+      onDismiss: vi.fn()
+    });
+    const modal = handle.shadowRoot.querySelector('[data-testid="optikpi-modal"]') as HTMLElement;
+    expect(modal.style.aspectRatio).toBe('4 / 5');
+    handle.destroy();
   });
 });

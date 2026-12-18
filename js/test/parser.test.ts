@@ -81,10 +81,39 @@ describe('web resolution & sample fixtures', () => {
     });
   });
 
-  it('resolveWebLayout always returns modal', () => {
-    expect(resolveWebLayout({ webLayout: 'imageOnly' })).toBe('modal');
-    expect(resolveWebLayout({ webLayout: 'modal' })).toBe('modal');
-    expect(resolveWebLayout({ webLayout: undefined })).toBe('modal');
+  it('resolveWebLayout matches library Web rules', () => {
+    expect(resolveWebLayout({ layout: 'modal', webLayout: 'modal' })).toBe('modal');
+    expect(resolveWebLayout({ layout: 'imageOnly', webLayout: 'imageOnly' })).toBe('imageOnly');
+    expect(resolveWebLayout({ layout: 'modal', webLayout: 'imageOnly' })).toBe('modal');
+    expect(resolveWebLayout({ layout: 'imageOnly', webLayout: 'modal' })).toBe('modal');
+    expect(resolveWebLayout({ layout: 'imageOnly' })).toBe('imageOnly');
+  });
+
+  it('resolveWebPopup uses image-only layout without copy or buttons', () => {
+    const resolved = resolveWebPopup({
+      version: 1,
+      layout: 'imageOnly',
+      size: 'md',
+      webLayout: 'imageOnly',
+      webSize: 'lg',
+      image: {
+        url: 'https://cdn.example/promo.png',
+        webTapAction: { type: 'url', value: 'https://example.com', openInNewTab: true }
+      },
+      buttons: [],
+      close: { show: true, position: 'topRight', tapOutsideToClose: true },
+      theme: {
+        background: '#FFFFFF',
+        text: '#101828',
+        primary: '#7F56D9',
+        overlayOpacity: 0.5,
+        radius: 16
+      }
+    });
+    expect(resolved.layout).toBe('imageOnly');
+    expect(resolved.size).toBe('lg');
+    expect(resolved.buttons).toEqual([]);
+    expect(resolved.imageTapAction?.value).toBe('https://example.com');
   });
 
   it('resolveWebSize prefers webSize and clamps IAB sizes to md', () => {

@@ -27,7 +27,7 @@ import type {
   WebContentLevel,
   WebModalSize
 } from './types';
-import { WEB_MODAL_SIZES } from './types';
+import { WEB_IMAGE_ONLY_SIZES, WEB_MODAL_SIZES } from './types';
 
 type LayoutSpec = {
   layout: PopupLayout;
@@ -555,23 +555,43 @@ export function parseFetchResponse(json: unknown): PopupFetchResult {
 }
 
 /**
- * Web SDK layout resolution: modal only.
- * If `webLayout === 'imageOnly'` or unset, resolves to `'modal'`.
+ * Layout rendered on Web — mirrors `optikpi_app_next` `resolveWebLayout`.
  */
-export function resolveWebLayout(content: Pick<PopupContent, 'webLayout'>): 'modal' {
-  if (content.webLayout === 'imageOnly' || !content.webLayout) {
+export function resolveWebLayout(
+  content: Pick<PopupContent, 'layout' | 'webLayout'>
+): 'modal' | 'imageOnly' {
+  if (content.webLayout === 'modal') {
     return 'modal';
   }
-  return 'modal';
+  if (content.layout !== 'imageOnly' && content.webLayout === 'imageOnly') {
+    return 'modal';
+  }
+  if (content.webLayout === 'imageOnly' || content.layout === 'imageOnly') {
+    return 'imageOnly';
+  }
+  return content.webLayout ?? 'modal';
 }
 
 /**
- * Effective modal size on Web: `webSize ?? size`, clamped to `sm | md | lg` (default `'md'`).
+ * Effective Web size (modal or image-only): `webSize ?? size`, no IAB on Web (default `md`).
  */
-export function resolveWebSize(content: Pick<PopupContent, 'webSize' | 'size'>): WebModalSize {
-  const candidate = content.webSize ?? content.size;
-  if (WEB_MODAL_SIZES.includes(candidate as WebModalSize)) {
-    return candidate as WebModalSize;
+export function resolveWebSize(
+  content: Pick<PopupContent, 'webSize' | 'size' | 'layout' | 'webLayout'>
+): WebModalSize {
+  const layout = resolveWebLayout(content);
+  const allowed = layout === 'imageOnly' ? WEB_IMAGE_ONLY_SIZES : WEB_MODAL_SIZES;
+  if (content.webSize === 'iab_300x250' || content.webSize === 'iab_320x50') {
+    return 'md';
+  }
+  const webSize = content.webSize;
+  if (webSize && allowed.includes(webSize as WebModalSize)) {
+    return webSize as WebModalSize;
+  }
+  if (content.size === 'iab_300x250' || content.size === 'iab_320x50') {
+    return 'md';
+  }
+  if (allowed.includes(content.size as WebModalSize)) {
+    return content.size as WebModalSize;
   }
   return 'md';
 }
@@ -706,6 +726,24 @@ export function resolveWebPopup(content: PopupContent): ResolvedWebPopup {
   const contentLevel = resolveWebContentLevel(content);
   const image = resolveWebImage(content);
   const video = content.video;
+  const imageTapAction = resolveWebImageTapAction(content);
+
+  if (layout === 'imageOnly') {
+    return {
+      layout: 'imageOnly',
+      size,
+      contentLevel,
+      image,
+      video,
+      showMedia: Boolean(image?.url || video?.url),
+      overlay: null,
+      buttons: [],
+      imageTapAction,
+      close: content.close,
+      theme: content.theme
+    };
+  }
+
   const backgroundType: PopupFullscreenBackground =
     content.fullscreenBackground ?? (image?.url || video?.url ? 'image' : 'color');
   const showMedia = backgroundType === 'image' && Boolean(image?.url || video?.url);
@@ -718,7 +756,7 @@ export function resolveWebPopup(content: PopupContent): ResolvedWebPopup {
   }));
 
   return {
-    layout,
+    layout: 'modal',
     size,
     contentLevel,
     title: content.title,
@@ -728,7 +766,7 @@ export function resolveWebPopup(content: PopupContent): ResolvedWebPopup {
     showMedia,
     overlay: resolveWebOverlay(content.overlay, content.theme.overlayOpacity),
     buttons,
-    imageTapAction: resolveWebImageTapAction(content),
+    imageTapAction,
     close: content.close,
     theme: content.theme,
     autoDismissSec: content.autoDismissSec

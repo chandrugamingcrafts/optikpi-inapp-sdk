@@ -72,11 +72,19 @@ OptikpiInApp.showTest(samplePopupContent); // draws immediately without sending 
 
 ## Web behavior
 
-- **Modal only**: Every pop-up (including mobile `fullscreen` and legacy `imageOnly`) renders as a
-  modal on Web (`resolveWebLayout`). Effective size is `webSize ?? size` clamped to `sm | md | lg`
-  (IAB sizes fall back to `md`).
-- **Content placement**: `webContentLevel` `1` aligns content to the top; `2` aligns content to
-  the center; `3` (default) aligns content to the bottom.
+- **Layouts**: `resolveWebLayout` supports **`modal`** and **`imageOnly`** (see
+  `WEB_POPUP_LAYOUTS`). Mobile `fullscreen` still maps to **modal** on Web. Stale
+  `webLayout: 'imageOnly'` with `layout: 'modal'` maps to modal; `webLayout: 'modal'` wins over
+  mobile `layout: 'imageOnly'`.
+- **Sizes** (`WEB_SDK_MODAL_WIDTH_PX` / min-heights): `sm` **400×250**, `md` **560×390**, `lg`
+  **720×500** px cards (same as the OptikPI content editor Web preview). Effective size is
+  `webSize ?? size` clamped to `sm | md | lg` (IAB sizes map to `md`; no IAB on Web).
+- **Image only**: One tappable image/video card (`image.webTapAction` required for taps). `lg` uses
+  **16:9**; `sm` / `md` use **4:5**. Close button and backdrop dimming follow `close` /
+  `theme.overlayOpacity`.
+- **Modal content placement**: `webContentLevel` `1` = top, `2` = center, `3` (default) = bottom.
+  On **image-only**, placement applies on **md/lg** only (`supportsWebImageOnlyContentPosition`);
+  `sm` stays centred.
 - **Media**: `webImage ?? image` is used for still/animated images (GIF/JPEG/PNG/WebP and
   `gradient:#a,#b` placeholders). When `video` is present, an autoplaying, muted, looping,
   `playsInline` MP4 `<video>` is rendered with `posterUrl` (or the still image) as poster, and

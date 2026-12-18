@@ -19,9 +19,31 @@ export type PopupContentLevel = 1 | 2 | 3 | 4;
 /** Web modal content placement: 1 = Top, 2 = Center, 3 = Bottom. */
 export type WebContentLevel = 1 | 2 | 3;
 
-export const WEB_POPUP_LAYOUTS: readonly ['modal'] = ['modal'];
+export const WEB_POPUP_LAYOUTS: readonly ['modal', 'imageOnly'] = ['modal', 'imageOnly'];
 
 export const WEB_MODAL_SIZES: readonly WebModalSize[] = ['sm', 'md', 'lg'];
+
+export const WEB_IMAGE_ONLY_SIZES: readonly WebModalSize[] = ['sm', 'md', 'lg'];
+
+/**
+ * Web modal card pixels — keep in sync with `optikpi_app_next` `WEB_SDK_MODAL_*` and `renderer.ts`.
+ */
+export const WEB_SDK_MODAL_WIDTH_PX: Record<WebModalSize, number> = {
+  sm: 400,
+  md: 560,
+  lg: 720
+};
+
+export const WEB_SDK_MODAL_MIN_HEIGHT_PX: Record<WebModalSize, number> = {
+  sm: 250,
+  md: 390,
+  lg: 500
+};
+
+/** Web image-only creatives use vertical placement on md/lg only (sm stays centred). */
+export function supportsWebImageOnlyContentPosition(size: WebModalSize): boolean {
+  return size === 'md' || size === 'lg';
+}
 
 export type PopupCustomDataEntry = {
   key: string;
@@ -185,7 +207,7 @@ export type ResolvedWebOverlay = {
 };
 
 export type ResolvedWebPopup = {
-  layout: 'modal';
+  layout: 'modal' | 'imageOnly';
   size: WebModalSize;
   contentLevel: WebContentLevel;
   title?: string;
