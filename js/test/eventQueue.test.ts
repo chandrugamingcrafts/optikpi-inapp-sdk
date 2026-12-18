@@ -348,6 +348,103 @@ describe('EventQueue', () => {
     expect(body.events.some((e) => e.trackingId === 'trk_orphan_only')).toBe(true);
   });
 
+  it('starts every keepalive orphan batch before earlier responses arrive', async () => {
+    const backing = createMemoryStorage();
+    let failQueue = true;
+    const storage: StorageAdapter = {
+      getItem: (k) => backing.getItem(k),
+      setItem: (k, v) => {
+        if (failQueue && k === EventQueue.QUEUE_KEY) {
+          throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+        }
+        backing.setItem(k, v);
+      },
+      removeItem: (k) => backing.removeItem(k)
+    };
+    const queue = new EventQueue({ storage, batchSize: 50 });
+    for (let i = 0; i < 51; i += 1) {
+      queue.enqueue(
+        {
+          trackingId: `trk_orphan_${i}`,
+          type: 'click',
+          at: '2026-10-28T09:20:02.000Z',
+          buttonIndex: 0
+        },
+        ctxPlayer1,
+        undefined,
+        { onMutexBusy: 'keepaliveOrphan' }
+      );
+    }
+    failQueue = false;
+
+    let resolveFirst!: (value: Response) => void;
+    const firstGate = new Promise<Response>((resolve) => {
+      resolveFirst = resolve;
+    });
+    let calls = 0;
+    const fetchMock = vi.fn<typeof globalThis.fetch>().mockImplementation(async () => {
+      calls += 1;
+      if (calls === 1) return firstGate;
+      return new Response(null, { status: 204 });
+    });
+    const client = new PopupClient(fetchMock);
+
+    const pending = queue.flush(client, ctxPlayer1, { keepalive: true });
+    await Promise.resolve();
+    expect(calls).toBe(2);
+
+    resolveFirst(new Response(null, { status: 204 }));
+    await pending;
+    expect(calls).toBe(2);
+  });
+
+  it('reclaims in-flight orphan handoffs during prepareForUnloadFlush', async () => {
+    const backing = createMemoryStorage();
+    let failQueue = true;
+    const storage: StorageAdapter = {
+      getItem: (k) => backing.getItem(k),
+      setItem: (k, v) => {
+        if (failQueue && k === EventQueue.QUEUE_KEY) {
+          throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+        }
+        backing.setItem(k, v);
+      },
+      removeItem: (k) => backing.removeItem(k)
+    };
+    const queue = new EventQueue({ storage });
+    const ordinaryGate = new Promise<Response>(() => {});
+    const fetchMock = vi.fn<typeof globalThis.fetch>().mockImplementation(() => ordinaryGate);
+    const client = new PopupClient(fetchMock);
+    const click: PopupEvent = {
+      trackingId: 'trk_inflight_handoff',
+      type: 'click',
+      at: '2026-10-28T09:20:02.000Z',
+      buttonIndex: 0
+    };
+
+    expect(
+      queue.enqueue(click, ctxPlayer1, undefined, { onMutexBusy: 'keepaliveOrphan' })
+    ).toBe(false);
+    failQueue = false;
+    void queue.flush(client, ctxPlayer1);
+    await vi.waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    queue.prepareForUnloadFlush();
+
+    const keepaliveFetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response(null, { status: 204 }));
+    const keepaliveClient = new PopupClient(keepaliveFetch);
+    void queue.flush(keepaliveClient, ctxPlayer1, { keepalive: true });
+    await vi.waitFor(() => {
+      expect(keepaliveFetch).toHaveBeenCalledTimes(1);
+    });
+    const body = JSON.parse(keepaliveFetch.mock.calls[0]?.[1]?.body as string) as {
+      events: PopupEvent[];
+    };
+    expect(body.events.some((e) => e.trackingId === 'trk_inflight_handoff')).toBe(true);
+  });
+
   it('stages write-failed enqueue payloads as keepalive orphans during unload preparation', async () => {
     const backing = createMemoryStorage();
     let failQueue = true;
@@ -904,10 +1001,11 @@ describe('ShownStore cross-tab sync', () => {
 
     await queue.flush(client, ctxPlayer1, { keepalive: true });
     await queue.flush(client, ctxPlayer1);
-    const secondBody = JSON.parse(fetchMock.mock.calls[1]?.[1]?.body as string) as {
-      events: PopupEvent[];
-    };
-    expect(secondBody.events.some((e) => e.type === 'click')).toBe(true);
+    const sentClick = fetchMock.mock.calls.some((call) => {
+      const body = JSON.parse(call[1]?.body as string) as { events: PopupEvent[] };
+      return body.events.some((e) => e.type === 'click');
+    });
+    expect(sentClick).toBe(true);
   });
 
   it('does not acquire the mutex while another tab holds an active lock', () => {
@@ -1204,7 +1302,7 @@ describe('ShownStore cross-tab sync', () => {
     await queue.flush(client, ctxPlayer1, { keepalive: true });
     await queue.flush(client, ctxPlayer1, { keepalive: true });
 
-    expect(calls).toBe(3);
+    expect(calls).toBe(4);
     const clickBody = fetchMock.mock.calls
       .map((call) => JSON.parse(call[1]?.body as string) as { events: PopupEvent[] })
       .find((body) => body.events.some((e) => e.type === 'click'));

@@ -628,6 +628,12 @@ export class EventQueue {
     playerId: string;
     event: PopupEvent;
   }> = [];
+  /** Orphans already sent but not yet acked; reclaimed on unload if navigation aborts the POST. */
+  private inflightOrphanHandoff: Array<{
+    workspaceId: string;
+    playerId: string;
+    event: PopupEvent;
+  }> = [];
   private seq = 0;
 
   constructor(options?: EventQueueOptions) {
@@ -771,6 +777,39 @@ export class EventQueue {
     return taken;
   }
 
+  private stageOrphanHandoff(context: RequestContext, events: PopupEvent[]): void {
+    const owner = { workspaceId: context.workspaceId, playerId: context.playerId };
+    for (const event of events) {
+      this.inflightOrphanHandoff.push({
+        workspaceId: owner.workspaceId,
+        playerId: owner.playerId,
+        event
+      });
+    }
+  }
+
+  private clearOrphanHandoff(context: RequestContext, events: PopupEvent[]): void {
+    const owner = { workspaceId: context.workspaceId, playerId: context.playerId };
+    const keys = new Set(events.map((event) => this.enqueueRetryKey(event, owner)));
+    this.inflightOrphanHandoff = this.inflightOrphanHandoff.filter(
+      (item) =>
+        !keys.has(
+          this.enqueueRetryKey(item.event, {
+            workspaceId: item.workspaceId,
+            playerId: item.playerId
+          })
+        )
+    );
+  }
+
+  private reclaimOrphanHandoffForUnload(): void {
+    if (this.inflightOrphanHandoff.length === 0) return;
+    for (const item of this.inflightOrphanHandoff) {
+      this.keepaliveOrphanEvents.push(item);
+    }
+    this.inflightOrphanHandoff = [];
+  }
+
   private restoreKeepaliveOrphans(context: RequestContext, events: PopupEvent[]): void {
     const owner = { workspaceId: context.workspaceId, playerId: context.playerId };
     for (const event of events) {
@@ -843,6 +882,7 @@ export class EventQueue {
    * for inclusion in the next keepalive flush.
    */
   prepareForUnloadFlush(): void {
+    this.reclaimOrphanHandoffForUnload();
     if (this.enqueueRetryTimer !== null) {
       clearTimeout(this.enqueueRetryTimer);
       this.enqueueRetryTimer = null;
@@ -985,21 +1025,50 @@ export class EventQueue {
 
   /** Fire-and-forget keepalive POSTs for memory-only orphans (unload cannot wait on storage). */
   private dispatchKeepaliveOrphanBatches(request: FlushRequest): void {
-    const { client, context } = request;
+    const { client, context, options, isEligible, onAuthFailure } = request;
+    this.startDetachedOrphanBatches(
+      client,
+      context,
+      options,
+      isEligible,
+      undefined,
+      onAuthFailure,
+      () => this.keepaliveAuthIsObsolete(request)
+    );
+  }
+
+  private startDetachedOrphanBatches(
+    client: PopupClient,
+    context: RequestContext,
+    options: SendEventsOptions | undefined,
+    isEligible: (() => boolean) | undefined,
+    signal: AbortSignal | undefined,
+    onAuthFailure?: (error: PopupHttpError) => void,
+    authFailureObsolete?: () => boolean
+  ): void {
     for (;;) {
       const orphanEvents = this.takeKeepaliveOrphansFor(context, this.batchSize);
       if (orphanEvents.length === 0) return;
+      if (isEligible && !isEligible()) {
+        this.restoreKeepaliveOrphans(context, orphanEvents);
+        return;
+      }
+      this.stageOrphanHandoff(context, orphanEvents);
       void client
-        .sendEvents(context, orphanEvents, { keepalive: true })
+        .sendEvents(context, orphanEvents, { ...options, keepalive: true, signal })
+        .then(() => {
+          this.clearOrphanHandoff(context, orphanEvents);
+        })
         .catch((error: unknown) => {
+          this.clearOrphanHandoff(context, orphanEvents);
           this.restoreKeepaliveOrphans(context, orphanEvents);
           if (error instanceof PopupHttpError && error.isAuthFailure) {
-            if (this.keepaliveAuthIsObsolete(request)) {
+            if (authFailureObsolete?.()) {
               logDebug('keepalive orphan auth failure ignored for obsolete context', error);
               return;
             }
             logDebug(`keepalive orphan refused (${error.status}), pausing`);
-            request.onAuthFailure?.(error);
+            onAuthFailure?.(error);
             return;
           }
           logDebug('keepalive orphan batch failed, will retry later', error);
@@ -1072,7 +1141,7 @@ export class EventQueue {
     this.inflightSendAbort = sendAbort;
     this.inflightContext = context;
 
-    const sendOrphanBatches = async (): Promise<void> => {
+    const sendOrphanBatchesAwaiting = async (): Promise<void> => {
       while (true) {
         const orphanEvents = this.takeKeepaliveOrphansFor(context, this.batchSize);
         if (orphanEvents.length === 0) return;
@@ -1080,13 +1149,16 @@ export class EventQueue {
           this.restoreKeepaliveOrphans(context, orphanEvents);
           return;
         }
-        const sendOptions = {
-          ...(shouldUseKeepalive() ? { ...options, keepalive: true } : options),
-          signal: sendAbort.signal
-        };
+        this.stageOrphanHandoff(context, orphanEvents);
         try {
-          await client.sendEvents(context, orphanEvents, sendOptions);
+          await client.sendEvents(context, orphanEvents, {
+            ...options,
+            keepalive: true,
+            signal: sendAbort.signal
+          });
+          this.clearOrphanHandoff(context, orphanEvents);
         } catch (error) {
+          this.clearOrphanHandoff(context, orphanEvents);
           this.restoreKeepaliveOrphans(context, orphanEvents);
           if (error instanceof PopupHttpError && error.isAuthFailure) {
             logDebug(`event send refused (${error.status}), pausing`);
@@ -1100,11 +1172,20 @@ export class EventQueue {
 
     try {
       if (shouldUseKeepalive()) {
-        await sendOrphanBatches();
+        this.startDetachedOrphanBatches(
+          client,
+          context,
+          options,
+          isEligible,
+          sendAbort.signal,
+          undefined
+        );
       }
 
       if (matching.length === 0) {
-        await sendOrphanBatches();
+        if (!shouldUseKeepalive()) {
+          await sendOrphanBatchesAwaiting();
+        }
         return;
       }
 
@@ -1127,10 +1208,17 @@ export class EventQueue {
         const orphansTaken =
           orphanRoom > 0 ? this.takeKeepaliveOrphansFor(context, orphanRoom) : [];
         const payload = [...batch.map((item) => item.event), ...orphansTaken];
+        if (orphansTaken.length > 0) {
+          this.stageOrphanHandoff(context, orphansTaken);
+        }
         try {
           await client.sendEvents(context, payload, sendOptions);
+          if (orphansTaken.length > 0) {
+            this.clearOrphanHandoff(context, orphansTaken);
+          }
         } catch (error) {
           if (orphansTaken.length > 0) {
+            this.clearOrphanHandoff(context, orphansTaken);
             this.restoreKeepaliveOrphans(context, orphansTaken);
           }
           for (const id of sentIds) this.inflightIds.delete(id);
@@ -1153,7 +1241,18 @@ export class EventQueue {
         }
       }
 
-      await sendOrphanBatches();
+      if (!shouldUseKeepalive()) {
+        await sendOrphanBatchesAwaiting();
+      } else {
+        this.startDetachedOrphanBatches(
+          client,
+          context,
+          options,
+          isEligible,
+          sendAbort.signal,
+          undefined
+        );
+      }
     } finally {
       this.inflightSendAbort = null;
       this.inflightContext = null;
