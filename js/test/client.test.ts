@@ -1109,6 +1109,173 @@ describe('PopupClient & fetch lifecycle', () => {
     vi.useRealTimers();
   });
 
+  it('pauses when an orphan-only hidden flush is refused and does not resend on foreground', async () => {
+    vi.useFakeTimers();
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const backing = createMemoryStorage();
+    let failQueue = false;
+    const storage: StorageAdapter = {
+      getItem: (k) => backing.getItem(k),
+      setItem: (k, v) => {
+        if (failQueue && k === EventQueue.QUEUE_KEY) {
+          throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+        }
+        backing.setItem(k, v);
+      },
+      removeItem: (k) => backing.removeItem(k)
+    };
+    const paintFrames = createSyncDoubleRaf();
+    let ingestCalls = 0;
+    let resolveOrphan!: (value: Response) => void;
+    const orphanPost = new Promise<Response>((resolve) => {
+      resolveOrphan = resolve;
+    });
+    const fetchMock = vi.fn<typeof globalThis.fetch>().mockImplementation(async (url) => {
+      if (String(url).endsWith('/v1/inapp/popups')) {
+        return new Response(
+          JSON.stringify({
+            popups: [
+              {
+                id: 'pop_orphan_auth',
+                trackingId: 'trk_orphan_auth',
+                createdAt: '2026-10-29T10:00:00Z',
+                content: {
+                  version: 1,
+                  layout: 'modal',
+                  size: 'md',
+                  title: 'Orphan',
+                  buttons: [{ label: 'Go', style: 'primary', action: { type: 'dismiss' } }]
+                }
+              }
+            ],
+            nextCheckAfterSec: 60
+          }),
+          { status: 200 }
+        );
+      }
+      ingestCalls += 1;
+      if (ingestCalls === 1) return new Response(null, { status: 204 });
+      return orphanPost;
+    });
+
+    const sdk = new OptikpiInAppController({
+      storage,
+      requestAnimationFrame: paintFrames.requestAnimationFrame,
+      cancelAnimationFrame: paintFrames.cancelAnimationFrame
+    });
+    try {
+      Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+      await sdk.init({
+        apiKey: 'key',
+        playerToken: makeToken('p1', 'w1'),
+        baseUrl: 'https://dev.optikpi.com/apigw',
+        fetch: fetchMock
+      });
+      paintFrames.flushFrames();
+      await vi.advanceTimersByTimeAsync(2100);
+      expect(ingestCalls).toBe(1);
+
+      failQueue = true;
+      document
+        .querySelector('[data-optikpi-inapp-host]')!
+        .shadowRoot!.querySelector<HTMLButtonElement>('[data-testid="optikpi-button-0"]')!
+        .click();
+      window.dispatchEvent(new Event('pagehide'));
+      expect(ingestCalls).toBe(2);
+
+      failQueue = false;
+      resolveOrphan(new Response('', { status: 403 }));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(warnSpy.mock.calls.some((args) => String(args[0]).includes('403'))).toBe(true);
+
+      Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+      await vi.advanceTimersByTimeAsync(2500);
+      expect(ingestCalls).toBe(2);
+      expect(backing.getItem(EventQueue.QUEUE_KEY) ?? '').toContain('trk_orphan_auth');
+    } finally {
+      sdk.logout();
+      vi.useRealTimers();
+    }
+  });
+
+  it('persists a mutex-deferred click on pagehide after logout without sending', async () => {
+    vi.useFakeTimers();
+    const backing = createMemoryStorage();
+    let lockBusy = false;
+    let lockHeldAt = 0;
+    const storage: StorageAdapter = {
+      getItem: (k) => {
+        if (k === 'optikpi_inapp.lock' && lockBusy) return `${lockHeldAt}-busy`;
+        return backing.getItem(k);
+      },
+      setItem: (k, v) => backing.setItem(k, v),
+      removeItem: (k) => backing.removeItem(k)
+    };
+    const paintFrames = createSyncDoubleRaf();
+    let ingestCalls = 0;
+    const fetchMock = vi.fn<typeof globalThis.fetch>().mockImplementation(async (url) => {
+      if (String(url).endsWith('/v1/inapp/popups')) {
+        return new Response(
+          JSON.stringify({
+            popups: [
+              {
+                id: 'pop_logout_click',
+                trackingId: 'trk_logout_click',
+                createdAt: '2026-10-29T10:00:00Z',
+                content: {
+                  version: 1,
+                  layout: 'modal',
+                  size: 'md',
+                  title: 'Logout',
+                  buttons: [{ label: 'Go', style: 'primary', action: { type: 'dismiss' } }]
+                }
+              }
+            ],
+            nextCheckAfterSec: 60
+          }),
+          { status: 200 }
+        );
+      }
+      ingestCalls += 1;
+      return new Response(null, { status: 204 });
+    });
+
+    const sdk = new OptikpiInAppController({
+      storage,
+      requestAnimationFrame: paintFrames.requestAnimationFrame,
+      cancelAnimationFrame: paintFrames.cancelAnimationFrame
+    });
+    Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+    await sdk.init({
+      apiKey: 'key',
+      playerToken: makeToken('p1', 'w1'),
+      baseUrl: 'https://dev.optikpi.com/apigw',
+      fetch: fetchMock
+    });
+    paintFrames.flushFrames();
+    await vi.advanceTimersByTimeAsync(2100);
+    const ingestBeforeClick = ingestCalls;
+    expect(ingestBeforeClick).toBeGreaterThanOrEqual(1);
+
+    lockBusy = true;
+    lockHeldAt = Date.now();
+    document
+      .querySelector('[data-optikpi-inapp-host]')!
+      .shadowRoot!.querySelector<HTMLButtonElement>('[data-testid="optikpi-button-0"]')!
+      .click();
+    expect(backing.getItem(EventQueue.TRACKED_KEY) ?? '').not.toContain('trk_logout_click:click');
+
+    sdk.logout();
+    lockBusy = false;
+    window.dispatchEvent(new Event('pagehide'));
+
+    expect(backing.getItem(EventQueue.TRACKED_KEY) ?? '').toContain('trk_logout_click:click');
+    expect(backing.getItem(EventQueue.QUEUE_KEY) ?? '').toContain('trk_logout_click');
+    expect(ingestCalls).toBe(ingestBeforeClick);
+    vi.useRealTimers();
+  });
+
   it('releases shown when pagehide happens before the second paint frame', async () => {
     const storage = createMemoryStorage();
     const paintFrames = createSyncDoubleRaf();

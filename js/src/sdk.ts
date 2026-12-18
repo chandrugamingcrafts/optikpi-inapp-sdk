@@ -70,12 +70,15 @@ export class OptikpiInAppController {
   }
 
   private readonly handleVisibilityChange = (): void => {
-    if (!this.context || !this.client) return;
     if (this.doc.visibilityState === 'hidden') {
+      // Persist deferred events even after logout; network sends stay gated below.
       this.eventQueue.prepareForUnloadFlush();
-      if (this.authPaused) return;
+      if (!this.context || !this.client || this.authPaused) return;
       void this.flushEvents({ keepalive: true });
-    } else if (this.doc.visibilityState === 'visible') {
+      return;
+    }
+    if (!this.context || !this.client) return;
+    if (this.doc.visibilityState === 'visible') {
       // Foreground is an explicit flush point, independent of popup fetch throttle.
       this.claimRetries = 0;
       void this.flushEvents();
@@ -206,7 +209,8 @@ export class OptikpiInAppController {
     this.pendingPopup = null;
     this.eventQueue.cancelScheduledFlush();
     this.eventQueue.abortInflightSend();
-    this.detachLifecycleListeners();
+    // Leave pagehide/hidden listeners in place so a mutex-deferred event can still
+    // be written on navigation. context is cleared below, so those handlers do not send.
     this.setup = null;
     this.context = null;
     this.authPaused = false;

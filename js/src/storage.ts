@@ -939,8 +939,8 @@ export class EventQueue {
    * Flushes all queued events belonging to `context`'s player in batches of up to `batchSize`.
    * Leaves other players' events untouched. Retries later on network/non-auth failures.
    * Rethrows auth failures (401/403) so the SDK can pause until a new token is supplied.
-   * A keepalive remainder that overlaps an in-flight POST reports 401/403 through
-   * `onAuthFailure` instead, and skips that callback when the context is obsolete.
+   * A keepalive remainder, or a detached orphan-only keepalive POST, reports 401/403
+   * through `onAuthFailure` instead, and skips that callback when the context is obsolete.
    */
   flush(
     client: PopupClient,
@@ -976,7 +976,15 @@ export class EventQueue {
             logDebug('event flush skipped: session no longer eligible');
           } else {
             try {
-              await this.flushOnce(current.client, current.context, current.options, current.isEligible);
+              const active = current;
+              await this.flushOnce(
+                active.client,
+                active.context,
+                active.options,
+                active.isEligible,
+                active.onAuthFailure,
+                () => this.keepaliveAuthIsObsolete(active)
+              );
             } catch (error) {
               if (error instanceof PopupHttpError && error.isAuthFailure && !this.pendingReplacesAuth(current)) {
                 // Swallow only when a pending flush replaces auth (e.g. setPlayerToken).
@@ -1128,7 +1136,9 @@ export class EventQueue {
     client: PopupClient,
     context: RequestContext,
     options?: SendEventsOptions,
-    isEligible?: () => boolean
+    isEligible?: () => boolean,
+    onAuthFailure?: (error: PopupHttpError) => void,
+    authFailureObsolete?: () => boolean
   ): Promise<void> {
     const matching = this.readQueue().filter(
       (item) =>
@@ -1178,7 +1188,8 @@ export class EventQueue {
           options,
           isEligible,
           sendAbort.signal,
-          undefined
+          onAuthFailure,
+          authFailureObsolete
         );
       }
 
@@ -1250,7 +1261,8 @@ export class EventQueue {
           options,
           isEligible,
           sendAbort.signal,
-          undefined
+          onAuthFailure,
+          authFailureObsolete
         );
       }
     } finally {

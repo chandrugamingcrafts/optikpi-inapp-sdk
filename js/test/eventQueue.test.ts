@@ -348,6 +348,112 @@ describe('EventQueue', () => {
     expect(body.events.some((e) => e.trackingId === 'trk_orphan_only')).toBe(true);
   });
 
+  it('pauses on auth failure from a detached orphan-only keepalive flush', async () => {
+    const backing = createMemoryStorage();
+    let lockBusy = true;
+    const lockHeldAt = Date.now();
+    const storage: StorageAdapter = {
+      getItem: (k) => {
+        if (k === 'optikpi_inapp.lock' && lockBusy) return `${lockHeldAt}-busy`;
+        return backing.getItem(k);
+      },
+      setItem: (k, v) => backing.setItem(k, v),
+      removeItem: (k) => backing.removeItem(k)
+    };
+    const queue = new EventQueue({ storage });
+    const click: PopupEvent = {
+      trackingId: 'trk_orphan_auth',
+      type: 'click',
+      at: '2026-10-28T09:20:02.000Z',
+      buttonIndex: 0
+    };
+    expect(
+      queue.enqueue(click, ctxPlayer1, {
+        client: new PopupClient(vi.fn()),
+        owner: { workspaceId: ctxPlayer1.workspaceId, playerId: ctxPlayer1.playerId },
+        resolveContext: () => ctxPlayer1,
+        isEligible: () => true
+      })
+    ).toBe(false);
+    queue.prepareForUnloadFlush();
+    expect(queue.size).toBe(0);
+
+    let resolveSend!: (value: Response) => void;
+    const send = new Promise<Response>((resolve) => {
+      resolveSend = resolve;
+    });
+    const fetchMock = vi.fn<typeof globalThis.fetch>().mockImplementation(() => send);
+    const client = new PopupClient(fetchMock);
+    let paused = false;
+    const pending = queue.flush(
+      client,
+      ctxPlayer1,
+      { keepalive: true },
+      () => !paused,
+      () => {
+        paused = true;
+      }
+    );
+    await Promise.resolve();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await pending;
+    expect(paused).toBe(false);
+
+    lockBusy = false;
+    resolveSend(new Response('', { status: 403 }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(paused).toBe(true);
+    expect(queue.size).toBe(1);
+
+    await queue.flush(client, ctxPlayer1, undefined, () => !paused);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores an orphan-only keepalive auth failure when the session is no longer eligible', async () => {
+    const backing = createMemoryStorage();
+    let lockBusy = true;
+    const lockHeldAt = Date.now();
+    const storage: StorageAdapter = {
+      getItem: (k) => {
+        if (k === 'optikpi_inapp.lock' && lockBusy) return `${lockHeldAt}-busy`;
+        return backing.getItem(k);
+      },
+      setItem: (k, v) => backing.setItem(k, v),
+      removeItem: (k) => backing.removeItem(k)
+    };
+    const queue = new EventQueue({ storage });
+    expect(
+      queue.enqueue(
+        {
+          trackingId: 'trk_orphan_stale',
+          type: 'click',
+          at: '2026-10-28T09:20:02.000Z',
+          buttonIndex: 0
+        },
+        ctxPlayer1
+      )
+    ).toBe(false);
+    queue.prepareForUnloadFlush();
+
+    let resolveSend!: (value: Response) => void;
+    const send = new Promise<Response>((resolve) => {
+      resolveSend = resolve;
+    });
+    const fetchMock = vi.fn<typeof globalThis.fetch>().mockImplementation(() => send);
+    const client = new PopupClient(fetchMock);
+    let eligible = true;
+    const onAuth = vi.fn();
+    const pending = queue.flush(client, ctxPlayer1, { keepalive: true }, () => eligible, onAuth);
+    await Promise.resolve();
+    await pending;
+
+    eligible = false;
+    resolveSend(new Response('', { status: 403 }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(onAuth).not.toHaveBeenCalled();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it('starts every keepalive orphan batch before earlier responses arrive', async () => {
     const backing = createMemoryStorage();
     let failQueue = true;
