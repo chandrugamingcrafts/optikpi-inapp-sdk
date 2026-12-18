@@ -158,6 +158,7 @@ export type PopupContent = {
   webSize?: PopupSize;
   webContentLevel?: WebContentLevel;
   webImage?: PopupWebImage;
+  webVideo?: PopupVideo;
 };
 
 export type InAppPopup = {

@@ -8,7 +8,8 @@ import {
   resolveWebLayout,
   resolveWebOverlay,
   resolveWebPopup,
-  resolveWebSize
+  resolveWebSize,
+  resolveWebVideo
 } from '../src/parser';
 import sampleFullscreenGif from './fixtures/sample-fullscreen-gif.json';
 import sampleModalVideo from './fixtures/sample-modal-video.json';
@@ -128,6 +129,20 @@ describe('web resolution & sample fixtures', () => {
     expect(resolveWebContentLevel({ webContentLevel: 2 })).toBe(2);
     expect(resolveWebContentLevel({ webContentLevel: 3 })).toBe(3);
     expect(resolveWebContentLevel({ webContentLevel: undefined })).toBe(3);
+  });
+
+  it('resolveWebVideo prefers webVideo over video', () => {
+    const webOnly = {
+      url: 'https://cdn.example/web.mp4',
+      loop: true,
+      muted: true as const
+    };
+  expect(
+      resolveWebVideo({
+        webVideo: webOnly,
+        video: { url: 'https://cdn.example/mobile.mp4', loop: true, muted: true }
+      })
+    ).toEqual(webOnly);
   });
 
   it('resolveWebImage prefers webImage over image', () => {

@@ -1,6 +1,5 @@
 import { parsePopupColor } from './parser';
 import {
-  supportsWebImageOnlyContentPosition,
   WEB_SDK_MODAL_MIN_HEIGHT_PX,
   WEB_SDK_MODAL_WIDTH_PX,
   type ResolvedWebAction,
@@ -29,13 +28,9 @@ function webImageOnlyAspectRatio(size: WebModalSize): string {
   return size === 'lg' ? '16 / 9' : '4 / 5';
 }
 
-function imageOnlyBackdropClass(size: WebModalSize, contentLevel: WebContentLevel): string {
-  if (!supportsWebImageOnlyContentPosition(size)) {
-    return '';
-  }
-  if (contentLevel === 1) return 'optikpi-backdrop--align-start';
-  if (contentLevel === 2) return 'optikpi-backdrop--align-center';
-  return 'optikpi-backdrop--align-end';
+/** Web image-only is always vertically centred; `webContentLevel` applies to modal copy only. */
+function imageOnlyBackdropClass(): string {
+  return 'optikpi-backdrop--align-center';
 }
 
 function isDarkHex(hex: string): boolean {
@@ -339,7 +334,7 @@ export function renderImageOnlyPopup(
   shadowRoot.appendChild(style);
 
   const backdrop = doc.createElement('div');
-  backdrop.className = `optikpi-backdrop ${imageOnlyBackdropClass(popup.size, popup.contentLevel)}`.trim();
+  backdrop.className = `optikpi-backdrop ${imageOnlyBackdropClass()}`.trim();
   backdrop.setAttribute('data-testid', 'optikpi-backdrop');
   backdrop.style.background = `rgba(0, 0, 0, ${popup.theme.overlayOpacity})`;
 

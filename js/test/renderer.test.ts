@@ -697,6 +697,37 @@ describe('Modal renderer (Shadow DOM)', () => {
       openInNewTab: false
     });
 
+    const backdrop = handle.shadowRoot.querySelector('[data-testid="optikpi-backdrop"]');
+    expect(backdrop?.classList.contains('optikpi-backdrop--align-center')).toBe(true);
+    expect(backdrop?.classList.contains('optikpi-backdrop--align-end')).toBe(false);
+
+    handle.destroy();
+  });
+
+  it('centres image-only vertically even when stored webContentLevel is bottom (3)', () => {
+    const resolved = resolveWebPopup(
+      parsePopupContent({
+        version: 1,
+        layout: 'imageOnly',
+        size: 'lg',
+        webLayout: 'imageOnly',
+        webContentLevel: 3,
+        image: {
+          url: 'https://cdn.example/promo.png',
+          webTapAction: { type: 'url', value: 'https://example.com' }
+        },
+        buttons: [],
+        close: { show: true, position: 'topRight', tapOutsideToClose: true }
+      })!
+    );
+    expect(resolved.contentLevel).toBe(2);
+    const handle = renderImageOnlyPopup(resolved, {
+      onButtonClick: vi.fn(),
+      onImageTap: vi.fn(),
+      onDismiss: vi.fn()
+    });
+    const backdrop = handle.shadowRoot.querySelector('[data-testid="optikpi-backdrop"]');
+    expect(backdrop?.classList.contains('optikpi-backdrop--align-center')).toBe(true);
     handle.destroy();
   });
 

@@ -465,6 +465,7 @@ export function parsePopupContent(input: unknown): PopupContent | null {
       : undefined;
 
   const webImage = parseWebImage(json.webImage);
+  const webVideo = parseVideo(json.webVideo);
 
   const content: PopupContent = {
     version: 1,
@@ -490,6 +491,7 @@ export function parsePopupContent(input: unknown): PopupContent | null {
   if (webSize !== undefined) content.webSize = webSize;
   if (webContentLevel !== undefined) content.webContentLevel = webContentLevel;
   if (webImage !== undefined) content.webImage = webImage;
+  if (webVideo !== undefined) content.webVideo = webVideo;
 
   return content;
 }
@@ -625,6 +627,13 @@ export function resolveWebImage(
   return undefined;
 }
 
+/** Effective looping video on Web (`webVideo` override). */
+export function resolveWebVideo(
+  content: Pick<PopupContent, 'webVideo' | 'video'>
+): PopupVideo | undefined {
+  return content.webVideo ?? content.video;
+}
+
 /**
  * Resolves a button's effective Web action:
  * - Uses `webAction` when present (`url` with non-blank value, or `dismiss`).
@@ -725,14 +734,14 @@ export function resolveWebPopup(content: PopupContent): ResolvedWebPopup {
   const size = resolveWebSize(content);
   const contentLevel = resolveWebContentLevel(content);
   const image = resolveWebImage(content);
-  const video = content.video;
+  const video = resolveWebVideo(content);
   const imageTapAction = resolveWebImageTapAction(content);
 
   if (layout === 'imageOnly') {
     return {
       layout: 'imageOnly',
       size,
-      contentLevel,
+      contentLevel: 2,
       image,
       video,
       showMedia: Boolean(image?.url || video?.url),
