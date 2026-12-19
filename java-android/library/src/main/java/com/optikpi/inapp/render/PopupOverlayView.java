@@ -10,6 +10,7 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewTreeObserver;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -362,19 +363,6 @@ public final class PopupOverlayView extends FrameLayout {
     }
   }
 
-  private int mobileModalContentGravity(PopupContentLevel level) {
-    switch (level) {
-      case level2:
-        return Gravity.CENTER_VERTICAL;
-      case level3:
-      case level4:
-        return Gravity.BOTTOM;
-      case level1:
-      default:
-        return Gravity.TOP;
-    }
-  }
-
   private int modalMediaMinHeight(int width) {
     if (desktop()) {
       switch (content.size) {
@@ -461,6 +449,30 @@ public final class PopupOverlayView extends FrameLayout {
     return column;
   }
 
+  /**
+   * Full-bleed foreground: fill the modal viewport so {@link #mediaContentColumn} weight spacers
+   * (image tap targets) expand, but still allow the column to grow and scroll when copy overflows.
+   */
+  private void bindFullBleedForegroundScroll(ScrollView scroll, LinearLayout contentColumn) {
+    scroll.setFillViewport(true);
+    scroll.addView(
+        contentColumn,
+        new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+    scroll
+        .getViewTreeObserver()
+        .addOnGlobalLayoutListener(
+            new ViewTreeObserver.OnGlobalLayoutListener() {
+              @Override
+              public void onGlobalLayout() {
+                int pad = scroll.getPaddingTop() + scroll.getPaddingBottom();
+                int viewport = scroll.getHeight() - pad;
+                if (viewport > 0) {
+                  contentColumn.setMinimumHeight(viewport);
+                }
+              }
+            });
+  }
+
   private void buildModal() {
     boolean iab = content.size == PopupSize.iab_300x250;
     int width = cardWidth(content.size);
@@ -533,24 +545,11 @@ public final class PopupOverlayView extends FrameLayout {
         new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
     if (mobileFullBleed) {
-      LinearLayout contentColumn = new LinearLayout(getContext());
-      contentColumn.setOrientation(LinearLayout.VERTICAL);
-      contentColumn.addView(textBlock(MEDIA_TEXT_COLOR));
-      View buttonRow = buttons(buttons, false, 0, MEDIA_TEXT_COLOR);
-      if (buttonRow != null) {
-        contentColumn.addView(buttonRow);
-      }
+      LinearLayout contentColumn =
+          mediaContentColumn(buttons, MEDIA_TEXT_COLOR, effectiveLevel);
       ScrollView scroll = new ScrollView(getContext());
-      scroll.setFillViewport(true);
-      FrameLayout scrollHost = new FrameLayout(getContext());
-      FrameLayout.LayoutParams columnParams =
-          new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
-      columnParams.gravity = mobileModalContentGravity(effectiveLevel);
-      scrollHost.addView(contentColumn, columnParams);
-      scroll.addView(
-          scrollHost,
-          new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
       scroll.setPadding(dp(20), dp(40), dp(20), dp(20));
+      bindFullBleedForegroundScroll(scroll, contentColumn);
       mediaStack.addView(scroll, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
     } else {
       LinearLayout contentColumn = mediaContentColumn(buttons, MEDIA_TEXT_COLOR, effectiveLevel);
