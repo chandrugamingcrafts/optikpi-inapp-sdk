@@ -19,6 +19,9 @@ public final class PopupImageViews {
       PopupImage image, PopupImageLoader loader, int placeholderArgb, ImageView view, int cornerRadiusPx) {
     view.setScaleType(ImageView.ScaleType.CENTER_CROP);
     if (image.isGradient()) {
+      if (loader != null) {
+        loader.beginBind(view);
+      }
       GradientDrawable gradient =
           new GradientDrawable(GradientDrawable.Orientation.TL_BR, image.gradientColors());
       gradient.setCornerRadius(cornerRadiusPx);

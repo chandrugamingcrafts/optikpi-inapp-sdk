@@ -1126,10 +1126,18 @@ public final class PopupOverlayView extends FrameLayout {
    * instead of expanding to the card max.
    */
   private static final class MediaBackdropLayout extends FrameLayout {
-    private static final int SCROLL_CHILD_INDEX = 2;
-
     MediaBackdropLayout(Context context) {
       super(context);
+    }
+
+    private View foregroundScrollChild() {
+      for (int i = getChildCount() - 1; i >= 0; i--) {
+        View child = getChildAt(i);
+        if (child instanceof ScrollView) {
+          return child;
+        }
+      }
+      return null;
     }
 
     @Override
@@ -1144,7 +1152,7 @@ public final class PopupOverlayView extends FrameLayout {
               ? widthMeasureSpec
               : MeasureSpec.makeMeasureSpec(width, widthMode);
 
-      View scroll = getChildCount() > SCROLL_CHILD_INDEX ? getChildAt(SCROLL_CHILD_INDEX) : null;
+      View scroll = foregroundScrollChild();
       if (scroll == null) {
         super.onMeasure(widthMeasureSpec, heightMeasureSpec);
         return;
@@ -1165,8 +1173,9 @@ public final class PopupOverlayView extends FrameLayout {
       }
       int heightSpec = MeasureSpec.makeMeasureSpec(layoutHeight, MeasureSpec.EXACTLY);
       for (int i = 0; i < getChildCount(); i++) {
-        if (i != SCROLL_CHILD_INDEX) {
-          measureChild(getChildAt(i), widthSpec, heightSpec);
+        View child = getChildAt(i);
+        if (child != scroll) {
+          measureChild(child, widthSpec, heightSpec);
         }
       }
       scroll.measure(widthSpec, heightSpec);
