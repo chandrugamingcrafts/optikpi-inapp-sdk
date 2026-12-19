@@ -169,7 +169,8 @@ public class MediaParsingTest {
                 }
                 """));
     assertNotNull(classic);
-    assertFalse(classic.rendersVideoMedia());
+    assertTrue(classic.rendersVideoMedia());
+    assertEquals("https://cdn.example/poster.jpg", classic.getEffectiveVideoPosterUrl());
     assertTrue(classic.drawsImage());
 
     PopupContent media =

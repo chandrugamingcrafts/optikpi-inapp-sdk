@@ -199,10 +199,8 @@ public final class PopupContent {
         if (usesLegacyStackedPopup()) {
           return true;
         }
-        if (fullscreenBackground == PopupFullscreenBackground.color) {
-          return false;
-        }
-        return false;
+        // Stacked card-band media (e.g. fullscreenBackground: color) still uses PopupMediaView.
+        return hasMedia();
       default:
         return false;
     }
