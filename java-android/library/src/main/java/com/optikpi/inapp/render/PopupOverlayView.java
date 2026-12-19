@@ -477,14 +477,17 @@ public final class PopupOverlayView extends FrameLayout {
     scroll.addView(
         contentColumn,
         new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
-    scroll.addOnLayoutChangeListener(
-        (v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+    Runnable applyMinHeight =
+        () -> {
           int pad = scroll.getPaddingTop() + scroll.getPaddingBottom();
           int viewport = scroll.getHeight() - pad;
           if (viewport > 0) {
             contentColumn.setMinimumHeight(viewport);
           }
-        });
+        };
+    scroll.addOnLayoutChangeListener(
+        (v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> applyMinHeight.run());
+    scroll.post(applyMinHeight);
   }
 
   private void buildModal() {
@@ -638,11 +641,7 @@ public final class PopupOverlayView extends FrameLayout {
         mediaContentColumn(content.buttons, MEDIA_TEXT_COLOR, content.contentLevel);
     body.setPadding(
         dp(24) + insetL, dp(48) + insetT, dp(24) + insetR, dp(24) + insetB);
-    ScrollView scroll = new ScrollView(getContext());
-    scroll.setFillViewport(true);
-    scroll.addView(
-        body, new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
-    stack.addView(scroll, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+    stack.addView(body, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
     card.addView(stack, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
     addCloseButton(card, true, 0, true);

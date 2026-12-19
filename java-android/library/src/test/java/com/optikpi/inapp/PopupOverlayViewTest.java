@@ -22,6 +22,7 @@ import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
+import com.optikpi.inapp.model.PopupEnums.PopupContentLevel;
 
 @RunWith(RobolectricTestRunner.class)
 public class PopupOverlayViewTest {
@@ -397,6 +398,63 @@ public class PopupOverlayViewTest {
     assertNotNull(title);
     assertEquals(content.theme.text, title.getCurrentTextColor());
     assertEquals(1, countViews(overlay, PopupMediaView.class));
+  }
+
+  @Test
+  public void fullscreenFullBleedUsesOverlayAndCentersContentLevel2() throws Exception {
+    JSONObject json =
+        new JSONObject()
+            .put("version", 1)
+            .put("layout", "fullscreen")
+            .put("size", "lg")
+            .put("title", "Headline")
+            .put("body", "Body copy")
+            .put(
+                "image",
+                new JSONObject().put("url", "https://cdn.example/hero.png").put("alt", "Hero"))
+            .put("mediaPlacement", "background")
+            .put("fullscreenBackground", "image")
+            .put("contentLevel", 2)
+            .put(
+                "overlay",
+                new JSONObject()
+                    .put("mode", "gradient")
+                    .put("color", "rgba(0,0,0,0)")
+                    .put("endColor", "rgba(0,0,0,0.8)")
+                    .put("angle", 180))
+            .put(
+                "buttons",
+                new JSONArray()
+                    .put(
+                        new JSONObject()
+                            .put("label", "Go")
+                            .put("style", "primary")
+                            .put("action", new JSONObject().put("type", "dismiss"))))
+            .put(
+                "theme",
+                new JSONObject()
+                    .put("background", "#FFFFFF")
+                    .put("text", "#101828")
+                    .put("primary", "#009E40")
+                    .put("overlayOpacity", 0.5)
+                    .put("radius", 0));
+    PopupContent content = PopupContent.tryParse(json);
+    assertNotNull(content);
+    assertFalse(content.usesLegacyStackedPopup());
+    assertTrue(content.usesDisplayedFullBleedBackgroundMedia());
+
+    PopupOverlayView overlay =
+        new PopupOverlayView(context, content, null, NO_OP);
+    overlay.measure(
+        View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
+        View.MeasureSpec.makeMeasureSpec(2400, View.MeasureSpec.EXACTLY));
+    overlay.layout(0, 0, 1080, 2400);
+
+    assertEquals(1, countViews(overlay, PopupOverlayLayerView.class));
+    TextView title = findText(overlay, "Headline");
+    assertNotNull(title);
+    assertEquals(0xFFFFFFFF, title.getCurrentTextColor());
+    assertEquals(PopupContentLevel.level2, content.contentLevel);
   }
 
   private static int countViews(View root, Class<? extends View> type) {
