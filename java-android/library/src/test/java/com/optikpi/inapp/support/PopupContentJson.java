@@ -113,6 +113,9 @@ public final class PopupContentJson {
     if (content.fullscreenBackground != null) {
       json.put("fullscreenBackground", content.fullscreenBackground.name());
     }
+    if (content.mediaPlacement != null) {
+      json.put("mediaPlacement", content.mediaPlacement.name());
+    }
     if (content.overlay != null) {
       JSONObject overlay = new JSONObject();
       overlay.put("mode", content.overlay.mode.name());

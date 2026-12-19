@@ -3,6 +3,7 @@
 ## 0.2.0
 
 Full-bleed media backgrounds, looping muted MP4 video, animated GIF stills, overlays, and vertical content levels for fullscreen and media-backed modals (parity with the Flutter SDK and shared `contract/` fixtures).
+- Aligns with the Library editor preview (`PopupRenderer.tsx`): `mediaPlacement` (`background` vs card-band `modal`), legacy stacked modal/fullscreen for older creatives, mobile large-modal content-level clamping (4→bottom), and fixed-height full-background modals.
 - Published from `gamingcrafts/optikpi-inapp-sdk` (`java-android/`, tag `java-android-v0.2.0`). Maven namespace `com.optikpi.inapp`; metrics header `x-sdk-version: optikpi_inapp-java-android/0.2.0`. Adds Media3 ExoPlayer as a library dependency.
 
 ## 0.1.0

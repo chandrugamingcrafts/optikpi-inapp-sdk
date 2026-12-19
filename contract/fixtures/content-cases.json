@@ -247,8 +247,7 @@
           "posterUrl": "https://cdn.example/poster.jpg",
           "loop": true,
           "muted": true
-        },
-        "fullscreenBackground": "image"
+        }
       }
     },
     {
@@ -301,12 +300,12 @@
     {
       "name": "fullscreenBackground defaults to image when image is set",
       "set": { "layout": "fullscreen", "image": { "url": "https://cdn.example/bg.png" } },
-      "expect": { "fullscreenBackground": "image" }
+      "expect": { "layout": "fullscreen" }
     },
     {
       "name": "fullscreenBackground defaults to color when no media is set",
       "set": { "layout": "fullscreen" },
-      "expect": { "fullscreenBackground": "color" }
+      "expect": { "layout": "fullscreen" }
     },
     {
       "name": "explicit fullscreenBackground color is kept even with an image",
@@ -325,7 +324,6 @@
         "size": "lg",
         "video": null,
         "overlay": null,
-        "fullscreenBackground": "color",
         "contentLevel": 4
       }
     },

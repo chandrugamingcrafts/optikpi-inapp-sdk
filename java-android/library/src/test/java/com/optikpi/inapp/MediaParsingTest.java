@@ -9,6 +9,7 @@ import static org.junit.Assert.assertTrue;
 import com.optikpi.inapp.model.PopupContent;
 import com.optikpi.inapp.model.PopupEnums.PopupContentLevel;
 import com.optikpi.inapp.model.PopupEnums.PopupFullscreenBackground;
+import com.optikpi.inapp.model.PopupEnums.PopupMediaPlacement;
 import com.optikpi.inapp.model.PopupEnums.PopupOverlayMode;
 import com.optikpi.inapp.model.PopupEnums.PopupSize;
 import com.optikpi.inapp.model.PopupEnums.PopupWebActionType;
@@ -61,6 +62,56 @@ public class MediaParsingTest {
     assertEquals(PopupWebActionType.url, content.buttons.get(0).webAction.type);
     assertEquals(Boolean.TRUE, content.buttons.get(0).webAction.openInNewTab);
     assertEquals(Boolean.FALSE, content.buttons.get(1).webAction.openInNewTab);
+  }
+
+  @Test
+  public void mediaPlacementPreservesLegacyCreatives() throws Exception {
+    PopupContent legacyModal =
+        PopupContent.tryParse(
+            new JSONObject(
+                """
+                {
+                  "layout": "modal",
+                  "image": { "url": "https://cdn.example/a.png" }
+                }
+                """));
+    assertNotNull(legacyModal);
+    assertNull(legacyModal.mediaPlacement);
+    assertEquals(PopupMediaPlacement.modal, legacyModal.resolveMediaPlacement());
+    assertTrue(legacyModal.usesLegacyStackedPopup());
+    assertFalse(legacyModal.usesDisplayedFullBleedBackgroundMedia());
+
+    PopupContent fullBleed =
+        PopupContent.tryParse(
+            new JSONObject(
+                """
+                {
+                  "layout": "modal",
+                  "mediaPlacement": "background",
+                  "image": { "url": "https://cdn.example/a.png" },
+                  "overlay": { "mode": "solid", "color": "#000000" }
+                }
+                """));
+    assertTrue(fullBleed.usesDisplayedFullBleedBackgroundMedia());
+  }
+
+  @Test
+  public void effectiveFullscreenBackgroundWithoutStoredDefault() throws Exception {
+    PopupContent withImage =
+        PopupContent.tryParse(
+            new JSONObject(
+                """
+                {
+                  "layout": "fullscreen",
+                  "image": { "url": "https://cdn.example/bg.png" }
+                }
+                """));
+    assertNull(withImage.fullscreenBackground);
+    assertEquals(PopupFullscreenBackground.image, withImage.getEffectiveFullscreenBackground());
+
+    PopupContent noMedia =
+        PopupContent.tryParse(new JSONObject("{\"layout\": \"fullscreen\"}"));
+    assertEquals(PopupFullscreenBackground.color, noMedia.getEffectiveFullscreenBackground());
   }
 
   @Test

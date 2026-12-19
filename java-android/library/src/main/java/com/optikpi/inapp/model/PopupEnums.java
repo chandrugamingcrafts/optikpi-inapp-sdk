@@ -55,6 +55,11 @@ public final class PopupEnums {
     color
   }
 
+  public enum PopupMediaPlacement {
+    background,
+    modal
+  }
+
   public enum PopupOverlayMode {
     solid,
     gradient

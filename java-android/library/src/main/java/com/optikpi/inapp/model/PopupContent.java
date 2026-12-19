@@ -6,6 +6,7 @@ import static com.optikpi.inapp.model.JsonHelpers.string;
 import static com.optikpi.inapp.model.PopupEnums.PopupContentLevel;
 import static com.optikpi.inapp.model.PopupEnums.PopupFullscreenBackground;
 import static com.optikpi.inapp.model.PopupEnums.PopupLayout;
+import static com.optikpi.inapp.model.PopupEnums.PopupMediaPlacement;
 import static com.optikpi.inapp.model.PopupEnums.PopupPosition;
 import static com.optikpi.inapp.model.PopupEnums.PopupSize;
 import static com.optikpi.inapp.model.PopupEnums.PopupWebLayout;
@@ -34,6 +35,7 @@ public final class PopupContent {
   public final List<String> mergeTags;
   public final PopupDelivery delivery;
   public final PopupFullscreenBackground fullscreenBackground;
+  public final PopupMediaPlacement mediaPlacement;
   public final PopupOverlay overlay;
   public final PopupContentLevel contentLevel;
   public final PopupWebLayout webLayout;
@@ -57,6 +59,7 @@ public final class PopupContent {
       List<String> mergeTags,
       PopupDelivery delivery,
       PopupFullscreenBackground fullscreenBackground,
+      PopupMediaPlacement mediaPlacement,
       PopupOverlay overlay,
       PopupContentLevel contentLevel,
       PopupWebLayout webLayout,
@@ -78,6 +81,7 @@ public final class PopupContent {
     this.mergeTags = mergeTags;
     this.delivery = delivery;
     this.fullscreenBackground = fullscreenBackground;
+    this.mediaPlacement = mediaPlacement;
     this.overlay = overlay;
     this.contentLevel = contentLevel;
     this.webLayout = webLayout;
@@ -94,6 +98,7 @@ public final class PopupContent {
     return image != null || video != null;
   }
 
+  /** Matches {@code resolveFullscreenBackground} in popup.types.ts (runtime default, not stored on parse). */
   public PopupFullscreenBackground getEffectiveFullscreenBackground() {
     if (fullscreenBackground != null) {
       return fullscreenBackground;
@@ -101,8 +106,77 @@ public final class PopupContent {
     return hasMedia() ? PopupFullscreenBackground.image : PopupFullscreenBackground.color;
   }
 
+  /** Port of {@code resolveMediaPlacement} in popup.types.ts. */
+  public PopupMediaPlacement resolveMediaPlacement() {
+    if (mediaPlacement == PopupMediaPlacement.background) {
+      return PopupMediaPlacement.background;
+    }
+    if (mediaPlacement == PopupMediaPlacement.modal) {
+      return PopupMediaPlacement.modal;
+    }
+    if ((layout == PopupLayout.fullscreen || layout == PopupLayout.modal)
+        && fullscreenBackground == null
+        && overlay == null) {
+      return PopupMediaPlacement.modal;
+    }
+    return PopupMediaPlacement.background;
+  }
+
+  /** Card-band media for modal/fullscreen before full-bleed backgrounds. */
+  public boolean usesLegacyStackedPopup() {
+    return (layout == PopupLayout.fullscreen || layout == PopupLayout.modal)
+        && resolveMediaPlacement() == PopupMediaPlacement.modal;
+  }
+
+  /** Full-bleed media behind copy on native mobile (matches PopupRenderer). */
+  public boolean usesDisplayedFullBleedBackgroundMedia() {
+    if (usesLegacyStackedPopup()) {
+      return false;
+    }
+    if (resolveMediaPlacement() != PopupMediaPlacement.background) {
+      return false;
+    }
+    if (!hasMedia()) {
+      return false;
+    }
+    if (fullscreenBackground == PopupFullscreenBackground.color) {
+      return false;
+    }
+    if (layout == PopupLayout.fullscreen) {
+      return getEffectiveFullscreenBackground() == PopupFullscreenBackground.image;
+    }
+    return true;
+  }
+
   public boolean hasMediaBackground() {
-    return getEffectiveFullscreenBackground() == PopupFullscreenBackground.image && hasMedia();
+    return usesDisplayedFullBleedBackgroundMedia();
+  }
+
+  /** Large mobile modal: levels 1–3; level 4 maps to bottom (3). */
+  public static int normalizeMobileModalContentLevelValue(int raw) {
+    if (raw == 1 || raw == 2) {
+      return raw;
+    }
+    if (raw == 3 || raw == 4) {
+      return 3;
+    }
+    return 2;
+  }
+
+  /** Modal content level for mobile full-bleed modals. */
+  public PopupContentLevel resolveMobileModalContentLevel() {
+    if (size == PopupSize.lg) {
+      int normalized = normalizeMobileModalContentLevelValue(contentLevel.value);
+      for (PopupContentLevel level : PopupContentLevel.values()) {
+        if (level.value == normalized) {
+          return level;
+        }
+      }
+    }
+    if (contentLevel.value >= 1 && contentLevel.value <= 4) {
+      return contentLevel;
+    }
+    return PopupContentLevel.level4;
   }
 
   /** Whether the overlay will build a {@code PopupMediaView} for this payload's video. */
@@ -113,14 +187,22 @@ public final class PopupContent {
     if (layout == PopupLayout.imageOnly) {
       return true;
     }
-    if (!hasMediaBackground()) {
-      return false;
-    }
     switch (layout) {
       case fullscreen:
-        return true;
       case modal:
-        return size != PopupSize.iab_300x250;
+        if (layout == PopupLayout.modal && size == PopupSize.iab_300x250) {
+          return false;
+        }
+        if (usesDisplayedFullBleedBackgroundMedia()) {
+          return true;
+        }
+        if (usesLegacyStackedPopup()) {
+          return true;
+        }
+        if (fullscreenBackground == PopupFullscreenBackground.color) {
+          return false;
+        }
+        return false;
       default:
         return false;
     }
@@ -204,12 +286,8 @@ public final class PopupContent {
 
     PopupFullscreenBackground explicitBackground =
         PopupEnums.enumByName(PopupFullscreenBackground.class, map.opt("fullscreenBackground"));
-    PopupFullscreenBackground resolvedBackground =
-        explicitBackground != null
-            ? explicitBackground
-            : (hasMedia(image, video)
-                ? PopupFullscreenBackground.image
-                : PopupFullscreenBackground.color);
+    PopupMediaPlacement explicitPlacement =
+        PopupEnums.enumByName(PopupMediaPlacement.class, map.opt("mediaPlacement"));
 
     Integer webContentLevel = null;
     Object webContentLevelRaw = map.opt("webContentLevel");
@@ -240,17 +318,14 @@ public final class PopupContent {
         autoDismissSec,
         mergeTags,
         PopupDelivery.tryParse(map.opt("delivery")),
-        resolvedBackground,
+        explicitBackground,
+        explicitPlacement,
         PopupOverlay.tryParse(map.opt("overlay")),
         parsedLevel,
         PopupEnums.enumByName(PopupWebLayout.class, map.opt("webLayout")),
         PopupEnums.enumByName(PopupSize.class, map.opt("webSize")),
         webContentLevel,
         PopupWebImage.tryParse(map.opt("webImage")));
-  }
-
-  private static boolean hasMedia(PopupImage image, PopupVideo video) {
-    return image != null || video != null;
   }
 
   static boolean isExactlyOne(Object value) {

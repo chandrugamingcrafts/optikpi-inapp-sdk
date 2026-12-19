@@ -299,6 +299,18 @@ public final class PopupOverlayView extends FrameLayout {
     return card;
   }
 
+  /** Full-bleed media modal: no solid card fill behind the media stack. */
+  private FrameLayout newTransparentCard(float radiusDp, float elevationDp) {
+    FrameLayout card = new MaxHeightFrameLayout(getContext(), maxCardHeight());
+    GradientDrawable bg = cardBackground(radiusDp);
+    bg.setColor(Color.TRANSPARENT);
+    card.setBackground(bg);
+    card.setClipToOutline(true);
+    card.setElevation(dp(elevationDp));
+    card.setClickable(true);
+    return card;
+  }
+
   private static final PopupOverlay DEFAULT_MEDIA_OVERLAY =
       new PopupOverlay(PopupOverlayMode.solid, Color.BLACK, null, 180, null, null);
 
@@ -315,6 +327,51 @@ public final class PopupOverlayView extends FrameLayout {
       case level4:
       default:
         return new int[] {1, 0};
+    }
+  }
+
+  /** Tailwind band heights from PopupRenderer.tsx (dp on mobile). */
+  private int modalImageBandHeightDp() {
+    if (desktop()) {
+      switch (content.size) {
+        case lg:
+          return 176;
+        case md:
+          return 160;
+        default:
+          return 112;
+      }
+    }
+    return content.size == PopupSize.sm ? 96 : 144;
+  }
+
+  /** Fixed card height for mobile full-background modals. */
+  private Integer mobileFullBackgroundModalHeightDp() {
+    if (desktop()) {
+      return null;
+    }
+    switch (content.size) {
+      case lg:
+        return 416;
+      case md:
+        return 352;
+      case sm:
+        return 288;
+      default:
+        return null;
+    }
+  }
+
+  private int mobileModalContentGravity(PopupContentLevel level) {
+    switch (level) {
+      case level2:
+        return Gravity.CENTER_VERTICAL;
+      case level3:
+      case level4:
+        return Gravity.BOTTOM;
+      case level1:
+      default:
+        return Gravity.TOP;
     }
   }
 
@@ -393,7 +450,7 @@ public final class PopupOverlayView extends FrameLayout {
     boolean iab = content.size == PopupSize.iab_300x250;
     int width = cardWidth(content.size);
     java.util.List<PopupButton> buttons = iab ? limit(content.buttons, 1) : content.buttons;
-    if (content.hasMediaBackground() && !iab) {
+    if (content.usesDisplayedFullBleedBackgroundMedia() && !iab) {
       buildModalWithMedia(width, buttons);
       return;
     }
@@ -416,11 +473,10 @@ public final class PopupOverlayView extends FrameLayout {
     } else {
       LinearLayout column = new LinearLayout(getContext());
       column.setOrientation(LinearLayout.VERTICAL);
-      if (content.image != null) {
+      if (content.hasMedia()) {
         column.addView(
-            imageView(false),
-            new LinearLayout.LayoutParams(
-                LayoutParams.MATCH_PARENT, dp(content.size == PopupSize.sm ? 96 : 144)));
+            mediaView(content.theme.text),
+            new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(modalImageBandHeightDp())));
       }
       LinearLayout body = new LinearLayout(getContext());
       body.setOrientation(LinearLayout.VERTICAL);
@@ -439,11 +495,18 @@ public final class PopupOverlayView extends FrameLayout {
   }
 
   private void buildModalWithMedia(int width, java.util.List<PopupButton> buttons) {
-    FrameLayout card = newCard((float) content.theme.radius, 24);
+    boolean mobileFullBleed = !desktop();
+    Integer fixedHeightDp = mobileFullBleed ? mobileFullBackgroundModalHeightDp() : null;
+    FrameLayout card =
+        fixedHeightDp != null
+            ? newTransparentCard((float) content.theme.radius, 24)
+            : newCard((float) content.theme.radius, 24);
     PopupContentLevel effectiveLevel =
-        content.size == PopupSize.lg || desktop()
-            ? content.contentLevel
-            : PopupContentLevel.level4;
+        mobileFullBleed
+            ? content.resolveMobileModalContentLevel()
+            : content.size == PopupSize.lg || desktop()
+                ? content.contentLevel
+                : PopupContentLevel.level4;
     int minHeight = Math.min(modalMediaMinHeight(width), maxCardHeight());
 
     MediaBackdropLayout mediaStack = new MediaBackdropLayout(getContext());
@@ -454,29 +517,53 @@ public final class PopupOverlayView extends FrameLayout {
         new PopupOverlayLayerView(getContext(), mediaOverlayConfig(), content.theme.overlayOpacity),
         new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
-    LinearLayout contentColumn = mediaContentColumn(buttons, MEDIA_TEXT_COLOR, effectiveLevel);
-    contentColumn.setMinimumHeight(minHeight);
-    contentColumn.setPadding(dp(20), dp(40), dp(20), dp(20));
-    ScrollView scroll = new ScrollView(getContext());
-    scroll.addView(
-        contentColumn,
-        new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
-    mediaStack.addView(scroll, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+    if (mobileFullBleed) {
+      LinearLayout contentColumn = new LinearLayout(getContext());
+      contentColumn.setOrientation(LinearLayout.VERTICAL);
+      contentColumn.addView(textBlock(MEDIA_TEXT_COLOR));
+      View buttonRow = buttons(buttons, false, 0, MEDIA_TEXT_COLOR);
+      if (buttonRow != null) {
+        contentColumn.addView(buttonRow);
+      }
+      ScrollView scroll = new ScrollView(getContext());
+      scroll.addView(
+          contentColumn,
+          new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+      scroll.setPadding(dp(20), dp(40), dp(20), dp(20));
+      LayoutParams scrollParams =
+          new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT);
+      scrollParams.gravity = mobileModalContentGravity(effectiveLevel);
+      mediaStack.addView(scroll, scrollParams);
+    } else {
+      LinearLayout contentColumn = mediaContentColumn(buttons, MEDIA_TEXT_COLOR, effectiveLevel);
+      contentColumn.setMinimumHeight(minHeight);
+      contentColumn.setPadding(dp(20), dp(40), dp(20), dp(20));
+      ScrollView scroll = new ScrollView(getContext());
+      scroll.addView(
+          contentColumn,
+          new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+      mediaStack.addView(scroll, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+    }
 
-    card.addView(mediaStack, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+    card.addView(
+        mediaStack,
+        new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
     addScrim();
     addCloseButton(card, true, 0);
-    LayoutParams params = new LayoutParams(width, LayoutParams.WRAP_CONTENT);
+    int maxHeight = maxCardHeight();
+    int cardHeight =
+        fixedHeightDp != null ? Math.min(dp(fixedHeightDp), maxHeight) : LayoutParams.WRAP_CONTENT;
+    LayoutParams params = new LayoutParams(width, cardHeight);
     params.gravity = Gravity.CENTER;
     addCard(card, params);
   }
 
   private void buildFullscreen() {
-    if (content.hasMediaBackground()) {
+    if (content.usesDisplayedFullBleedBackgroundMedia()) {
       buildFullscreenWithMedia();
       return;
     }
-    boolean hasImage = content.image != null;
+    boolean hasImage = content.hasMedia();
     FrameLayout card = new FrameLayout(getContext());
     card.setBackgroundColor(content.theme.background);
     card.setClickable(true);
@@ -486,7 +573,7 @@ public final class PopupOverlayView extends FrameLayout {
     column.setOrientation(LinearLayout.VERTICAL);
     if (hasImage) {
       column.addView(
-          imageView(false),
+          mediaView(content.theme.text),
           new LinearLayout.LayoutParams(
               LayoutParams.MATCH_PARENT, Math.round(screenH * 0.52f)));
     }
