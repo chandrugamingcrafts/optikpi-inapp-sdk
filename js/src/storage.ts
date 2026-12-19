@@ -576,7 +576,7 @@ export type EnqueueFlushHint = {
   client: PopupClient;
   owner: { workspaceId: string; playerId: string };
   resolveContext: () => RequestContext | null;
-  onAuthFailure?: () => void;
+  onAuthFailure?: (sentContext: RequestContext) => void;
   isEligible?: () => boolean;
 };
 
@@ -898,17 +898,18 @@ export class EventQueue {
   scheduleFlush(
     client: PopupClient,
     context: RequestContext,
-    onAuthFailure?: () => void,
+    onAuthFailure?: (sentContext: RequestContext) => void,
     isEligible?: () => boolean
   ): void {
     this.cancelScheduledFlush();
+    const scheduledContext = context;
     this.debounceTimer = setTimeout(() => {
       this.debounceTimer = null;
       // Honors authPaused / logout that happened after the debounce was scheduled.
       if (isEligible && !isEligible()) return;
-      void this.flush(client, context, undefined, isEligible).catch((error: unknown) => {
+      void this.flush(client, scheduledContext, undefined, isEligible).catch((error: unknown) => {
         if (error instanceof PopupHttpError && error.isAuthFailure) {
-          onAuthFailure?.();
+          onAuthFailure?.(scheduledContext);
         }
       });
     }, this.debounceMs);

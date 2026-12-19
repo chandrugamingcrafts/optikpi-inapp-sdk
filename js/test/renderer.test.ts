@@ -743,6 +743,42 @@ describe('Modal renderer (Shadow DOM)', () => {
     handle.destroy();
   });
 
+  it('wraps Tab focus within image-only dialogs', async () => {
+    const content = parsePopupContent({
+      version: 1,
+      layout: 'imageOnly',
+      size: 'md',
+      webLayout: 'imageOnly',
+      image: {
+        url: 'https://cdn.example/promo.png',
+        alt: 'Promo',
+        webTapAction: { type: 'url', value: 'https://example.com/promo', openInNewTab: false }
+      },
+      buttons: [],
+      close: { show: true, position: 'topRight', tapOutsideToClose: false }
+    })!;
+    const handle = renderWebPopup(resolveWebPopup(content), {
+      onButtonClick: vi.fn(),
+      onImageTap: vi.fn(),
+      onDismiss: vi.fn()
+    });
+
+    await Promise.resolve();
+    const closeBtn = handle.shadowRoot.querySelector<HTMLButtonElement>('[data-testid="optikpi-close"]');
+    const tappable = handle.shadowRoot.querySelector<HTMLElement>('.optikpi-media-tappable');
+    expect(handle.shadowRoot.activeElement).toBe(closeBtn);
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+    expect(handle.shadowRoot.activeElement).toBe(tappable);
+
+    document.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true })
+    );
+    expect(handle.shadowRoot.activeElement).toBe(closeBtn);
+
+    handle.destroy();
+  });
+
   it('centres image-only vertically even when stored webContentLevel is bottom (3)', () => {
     const resolved = resolveWebPopup(
       parsePopupContent({

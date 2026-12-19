@@ -588,8 +588,8 @@ export class OptikpiInAppController {
               client: this.client,
               owner,
               resolveContext: () => this.activeContextForOwner(ownerContext),
-              onAuthFailure: () => {
-                if (this.activeContextForOwner(ownerContext)) {
+              onAuthFailure: (sentContext) => {
+                if (this.context === sentContext) {
                   this.pauseAuthentication();
                 }
               },

@@ -224,6 +224,37 @@ function focusedInShadow(shadowRoot: ShadowRoot, host: HTMLElement): HTMLElement
   return null;
 }
 
+function trapTabFocusInDialog(
+  event: KeyboardEvent,
+  shadowRoot: ShadowRoot,
+  host: HTMLElement
+): void {
+  if (event.key !== 'Tab') return;
+
+  const focusables = collectFocusables(shadowRoot);
+  if (focusables.length === 0) return;
+
+  const current = focusedInShadow(shadowRoot, host);
+  if (!current || !focusables.includes(current)) {
+    event.preventDefault();
+    focusables[0]!.focus();
+    return;
+  }
+
+  const index = focusables.indexOf(current);
+  if (event.shiftKey) {
+    if (index <= 0) {
+      event.preventDefault();
+      focusables[focusables.length - 1]!.focus();
+    }
+    return;
+  }
+  if (index >= focusables.length - 1) {
+    event.preventDefault();
+    focusables[0]!.focus();
+  }
+}
+
 const SHADOW_STYLES = `
 :host {
   all: initial;
@@ -457,7 +488,9 @@ export function renderImageOnlyPopup(
     if (event.key === 'Escape' && popup.close.show) {
       event.preventDefault();
       callbacks.onDismiss();
+      return;
     }
+    trapTabFocusInDialog(event, shadowRoot, host);
   };
 
   backdrop.addEventListener('click', (event) => {
@@ -630,30 +663,7 @@ export function renderModalPopup(
       callbacks.onDismiss();
       return;
     }
-    if (event.key !== 'Tab') return;
-
-    const focusables = collectFocusables(shadowRoot);
-    if (focusables.length === 0) return;
-
-    const current = focusedInShadow(shadowRoot, host);
-    if (!current || !focusables.includes(current)) {
-      event.preventDefault();
-      focusables[0]!.focus();
-      return;
-    }
-
-    const index = focusables.indexOf(current);
-    if (event.shiftKey) {
-      if (index <= 0) {
-        event.preventDefault();
-        focusables[focusables.length - 1]!.focus();
-      }
-      return;
-    }
-    if (index >= focusables.length - 1) {
-      event.preventDefault();
-      focusables[0]!.focus();
-    }
+    trapTabFocusInDialog(event, shadowRoot, host);
   };
 
   const destroy = () => {

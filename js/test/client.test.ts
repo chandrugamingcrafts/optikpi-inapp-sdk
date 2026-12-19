@@ -321,6 +321,88 @@ describe('PopupClient & fetch lifecycle', () => {
     vi.useRealTimers();
   });
 
+  it('ignores debounced ingest auth failures after the player token is replaced', async () => {
+    vi.useFakeTimers();
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const storage = createMemoryStorage();
+    const oldToken = makeToken('p1', 'w1', 9999999999);
+    const newToken = makeToken('p1', 'w1', 9999999998);
+    const eventTokens: string[] = [];
+    let resolveIngest!: (value: Response) => void;
+    const ingestPost = new Promise<Response>((resolve) => {
+      resolveIngest = resolve;
+    });
+    let ingestCalls = 0;
+
+    const fetchMock = vi.fn<typeof globalThis.fetch>().mockImplementation((url, init) => {
+      const urlStr = String(url);
+      if (urlStr.endsWith('/v1/inapp/popups')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              popups: [
+                {
+                  id: 'pop_debounce_auth',
+                  trackingId: 'trk_debounce_auth',
+                  createdAt: '2026-10-29T10:00:00Z',
+                  content: {
+                    version: 1,
+                    layout: 'modal',
+                    size: 'md',
+                    title: 'Debounce auth',
+                    buttons: [{ label: 'Go', style: 'primary', action: { type: 'dismiss' } }]
+                  }
+                }
+              ],
+              nextCheckAfterSec: 60
+            }),
+            { status: 200 }
+          )
+        );
+      }
+      if (urlStr.endsWith('/ingest/popup')) {
+        ingestCalls += 1;
+        const headers = init?.headers as Record<string, string>;
+        eventTokens.push(headers['x-player-token']!);
+        if (ingestCalls === 1) return ingestPost;
+        return Promise.resolve(new Response(null, { status: 204 }));
+      }
+      return Promise.resolve(new Response(null, { status: 204 }));
+    });
+
+    const sdk = new OptikpiInAppController({ storage });
+    Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+    await sdk.init({
+      apiKey: 'key',
+      playerToken: oldToken,
+      baseUrl: 'https://dev.optikpi.com/apigw',
+      fetch: fetchMock
+    });
+
+    await vi.advanceTimersByTimeAsync(2100);
+    expect(ingestCalls).toBe(1);
+    expect(eventTokens).toEqual([oldToken]);
+
+    const refresh = sdk.setPlayerToken(newToken);
+    resolveIngest(new Response('', { status: 403 }));
+    await refresh;
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(
+      warnSpy.mock.calls.some((args) => String(args[0]).includes('pausing until new playerToken'))
+    ).toBe(false);
+
+    document
+      .querySelector('[data-optikpi-inapp-host]')!
+      .shadowRoot!.querySelector<HTMLButtonElement>('[data-testid="optikpi-button-0"]')!
+      .click();
+    await vi.advanceTimersByTimeAsync(2100);
+
+    expect(eventTokens[eventTokens.length - 1]).toBe(newToken);
+    sdk.logout();
+    vi.useRealTimers();
+  });
+
   it('ignores auth failures from obsolete in-flight popup fetches', async () => {
     let resolveFirst!: (value: Response) => void;
     let firstStarted!: () => void;
