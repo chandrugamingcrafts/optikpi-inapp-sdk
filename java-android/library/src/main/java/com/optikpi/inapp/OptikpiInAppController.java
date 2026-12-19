@@ -157,18 +157,18 @@ public final class OptikpiInAppController {
     }
 
     /**
-     * Replaces the waiting list with a fresh fetch response, filtering out any pop-up already
-     * drawn in this session so an in-flight fetch cannot resurrect it, while atomic with {@link
-     * #consumeWaiting} so a concurrent draw cannot overwrite the new response with the old list.
+     * Replaces the waiting list with a fresh fetch response, filtering out ids already drawn this
+     * session and ids remembered on the device so a refetch cannot resurrect them, while atomic
+     * with {@link #consumeWaiting} so a concurrent draw cannot overwrite the new response.
      */
-    synchronized void setWaiting(List<InAppPopup> popups) {
-      if (drawnIds.isEmpty()) {
-        waiting = Collections.unmodifiableList(new ArrayList<>(popups));
-        return;
+    synchronized void setWaiting(List<InAppPopup> popups, Set<String> rememberedIds) {
+      Set<String> exclude = new HashSet<>(drawnIds);
+      if (rememberedIds != null) {
+        exclude.addAll(rememberedIds);
       }
       List<InAppPopup> filtered = new ArrayList<>(popups.size());
       for (InAppPopup p : popups) {
-        if (!drawnIds.contains(p.id)) {
+        if (!exclude.contains(p.id)) {
           filtered.add(p);
         }
       }
@@ -505,7 +505,7 @@ public final class OptikpiInAppController {
         return;
       }
       s.throttle.recordResponse(SystemClock.elapsedRealtime(), result.nextCheckAfterSec);
-      s.setWaiting(result.popups);
+      s.setWaiting(result.popups, shown.load());
       InAppLog.log(
           "fetched "
               + result.popups.size()
@@ -670,6 +670,8 @@ public final class OptikpiInAppController {
   }
 
   private void showTestOnMain(PopupContent content) {
+    // A preview must not lose to a pick that was still prefetching on the worker thread.
+    pickAgain = false;
     testCount++;
     InAppPopup popup =
         new InAppPopup(

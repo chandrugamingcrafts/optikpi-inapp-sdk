@@ -347,23 +347,12 @@ public final class PopupImageLoader {
     if (cachedBitmap != null) {
       return cachedBitmap;
     }
-    Future<byte[]> bytesFuture = loadBytes(url);
-    if (bytesFuture == null) {
+    Future<Bitmap> future = load(url);
+    if (future == null) {
       return null;
     }
     try {
-      byte[] bytes = bytesFuture.get(timeoutMs, TimeUnit.MILLISECONDS);
-      if (bytes == null) {
-        return null;
-      }
-      if (gifUsesAnimatedDrawable(bytes)) {
-        return null;
-      }
-      Bitmap cached = cache.get(url);
-      if (cached != null) {
-        return cached;
-      }
-      return cacheBitmapFromBytes(url, bytes);
+      return future.get(timeoutMs, TimeUnit.MILLISECONDS);
     } catch (Exception e) {
       InAppLog.log("image still loading after " + (timeoutMs / 1000) + " s: " + url);
       return null;
