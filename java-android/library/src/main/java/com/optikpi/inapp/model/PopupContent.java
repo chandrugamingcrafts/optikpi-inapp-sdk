@@ -130,6 +130,10 @@ public final class PopupContent {
 
   /** Full-bleed media behind copy on native mobile (matches PopupRenderer). */
   public boolean usesDisplayedFullBleedBackgroundMedia() {
+    // IAB 300×250 modal is text-only on native (no full-background or stacked-band media).
+    if (layout == PopupLayout.modal && size == PopupSize.iab_300x250) {
+      return false;
+    }
     if (usesLegacyStackedPopup()) {
       return false;
     }
@@ -190,9 +194,7 @@ public final class PopupContent {
     switch (layout) {
       case fullscreen:
       case modal:
-        if (layout == PopupLayout.modal
-            && size == PopupSize.iab_300x250
-            && !usesDisplayedFullBleedBackgroundMedia()) {
+        if (size == PopupSize.iab_300x250) {
           return false;
         }
         if (usesDisplayedFullBleedBackgroundMedia()) {
@@ -381,7 +383,7 @@ public final class PopupContent {
     switch (layout) {
       case modal:
         if (size == PopupSize.iab_300x250) {
-          return usesDisplayedFullBleedBackgroundMedia();
+          return false;
         }
         return true;
       case bottomSheet:

@@ -401,7 +401,7 @@ public class PopupOverlayViewTest {
   }
 
   @Test
-  public void iabModalFullBackgroundUsesMediaStack() throws Exception {
+  public void iabModalWithBackgroundPlacementIsTextOnly() throws Exception {
     JSONObject json =
         new JSONObject()
             .put("version", 1)
@@ -432,7 +432,7 @@ public class PopupOverlayViewTest {
                     .put("radius", 8));
     PopupContent content = PopupContent.tryParse(json);
     assertNotNull(content);
-    assertTrue(content.usesDisplayedFullBleedBackgroundMedia());
+    assertFalse(content.usesDisplayedFullBleedBackgroundMedia());
 
     PopupOverlayView overlay =
         new PopupOverlayView(context, content, null, NO_OP);
@@ -441,10 +441,10 @@ public class PopupOverlayViewTest {
         View.MeasureSpec.makeMeasureSpec(2400, View.MeasureSpec.EXACTLY));
     overlay.layout(0, 0, 1080, 2400);
 
-    assertEquals(1, countViews(overlay, PopupMediaView.class));
+    assertEquals(0, countViews(overlay, PopupMediaView.class));
     TextView title = findText(overlay, "Jackpot");
     assertNotNull(title);
-    assertEquals(0xFFFFFFFF, title.getCurrentTextColor());
+    assertEquals(content.theme.text, title.getCurrentTextColor());
   }
 
   @Test

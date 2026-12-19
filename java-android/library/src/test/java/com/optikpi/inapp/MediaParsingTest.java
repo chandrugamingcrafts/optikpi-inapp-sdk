@@ -107,8 +107,8 @@ public class MediaParsingTest {
                 }
                 """));
     assertNull(iabBackground.fullscreenBackground);
-    assertTrue(iabBackground.usesDisplayedFullBleedBackgroundMedia());
-    assertTrue(iabBackground.drawsImage());
+    assertFalse(iabBackground.usesDisplayedFullBleedBackgroundMedia());
+    assertFalse(iabBackground.drawsImage());
     assertFalse(iabBackground.rendersVideoMedia());
 
     PopupContent staleColorFlag =
