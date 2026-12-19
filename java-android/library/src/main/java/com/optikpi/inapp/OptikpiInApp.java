@@ -147,6 +147,14 @@ public final class OptikpiInApp {
     OptikpiInAppController.getInstance(context).showTest(content);
   }
 
+  /**
+   * Pulls waiting pop-ups from the server now (ignores {@code nextCheckAfterSec}). Call after a
+   * send-test or silent push so the app does not show a stale waiting pop-up from an earlier fetch.
+   */
+  public static void refreshPopups(Context context) {
+    OptikpiInAppController.getInstance(context).refreshPopups();
+  }
+
   public static PopupSource mockSource(Context context) {
     return new MockPopupSource(context);
   }

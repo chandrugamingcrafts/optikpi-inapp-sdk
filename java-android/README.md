@@ -125,10 +125,11 @@ one has bound its own does not take those down. `setHandlers(context, null, null
 Other members:
 - `OptikpiInApp.setDebug(true)` logs with the `[OptikpiInApp]` prefix.
 - `OptikpiInApp.showTest(context, content)` draws a pop-up immediately, ignoring every rule, and sends no events.
+- `OptikpiInApp.refreshPopups(context)` pulls waiting pop-ups now, ignoring `nextCheckAfterSec`. Use it when the player stays on screen and you know a new delivery landed (send-test, silent push).
 
 ## What the package does
 
-- **Fetches** on `init`, when the app comes back to the foreground, and on each screen change, at most once per `nextCheckAfterSec` (default 5 min). It never fetches in the background.
+- **Fetches** on `init`, when the app comes back to the foreground (always, not throttled), and on each screen change, at most once per `nextCheckAfterSec` (default 5 min). It never fetches in the background.
 - **Reads the token** for the player and workspace, without verifying it (the server does). If it can't read them, it logs that and fetches nothing until `setPlayerToken`.
 - **Pauses on a refused token.** On a `401` or `403` it stops fetching and sending and keeps queued events, until `setPlayerToken`.
 - **Shows** at most one pop-up per screen visit, newest first. It never shows one on a blocked route or after it expires.

@@ -276,8 +276,9 @@ public final class OptikpiInAppController {
       Session s = session;
       if (s != null) {
         flush(s);
-        fetchMoment();
-        // A pop-up that arrived while the app was away was not shown: it is waiting for this.
+        // Bypass the fetch throttle so a send-test or campaign delivery made while the app was away
+        // is not stuck behind a stale waiting list.
+        fetchMoment(true);
         showMoment();
       }
     }
@@ -481,16 +482,33 @@ public final class OptikpiInAppController {
     }
   }
 
+  /** Pulls waiting pop-ups now, ignoring {@code nextCheckAfterSec}. */
+  public void refreshPopups() {
+    runOnMain(
+        () -> {
+          if (session != null && inForeground) {
+            fetchMoment(true);
+          }
+        });
+  }
+
   private void fetchMoment() {
+    fetchMoment(false);
+  }
+
+  private void fetchMoment(boolean force) {
     Session s = session;
     if (s == null) {
       return;
     }
-    workers.execute(() -> maybeFetch(s));
+    workers.execute(() -> maybeFetch(s, force));
   }
 
-  private void maybeFetch(Session s) {
-    if (session != s || s.fetching || !inForeground || !s.throttle.canFetch(SystemClock.elapsedRealtime())) {
+  private void maybeFetch(Session s, boolean force) {
+    if (session != s || s.fetching || !inForeground) {
+      return;
+    }
+    if (!force && !s.throttle.canFetch(SystemClock.elapsedRealtime())) {
       return;
     }
     PopupRequestContext context = s.activeContext();
@@ -588,32 +606,29 @@ public final class OptikpiInAppController {
     int visitSnapshot = visit;
     InAppPopup next = null;
     try {
-      var shownIds = shown.load();
-      next =
-          ShowRules.pickPopupToShow(
-              s.getWaiting(), shownIds, route, s.blockedRoutes, Instant.now());
-      if (next != null && inForeground) {
-        PopupContent content = next.content;
-        String waitUrl = null;
-        if (content.rendersVideoMedia()) {
-          waitUrl = content.getEffectiveVideoPosterUrl();
-          if (waitUrl != null && waitUrl.startsWith("gradient:")) {
-            waitUrl = null;
-          }
-          if (content.image != null
-              && !content.image.isGradient()
-              && waitUrl != null
-              && !waitUrl.equals(content.image.url)) {
-            images.load(content.image.url);
-          }
-        } else if (content.drawsImage()
-            && content.image != null
-            && !content.image.isGradient()) {
-          waitUrl = content.image.url;
+      for (int prefetchPass = 0; prefetchPass < 4 && inForeground; prefetchPass++) {
+        Set<String> shownIds = shown.load();
+        next =
+            ShowRules.pickPopupToShow(
+                s.getWaiting(), shownIds, route, s.blockedRoutes, Instant.now());
+        if (next == null) {
+          break;
         }
-        if (waitUrl != null) {
-          images.awaitLoad(waitUrl, IMAGE_WAIT_MS);
+        prefetchPopupImages(next);
+        if (visitSnapshot != visit || pickAgain) {
+          break;
         }
+        InAppPopup repick =
+            ShowRules.pickPopupToShow(
+                s.getWaiting(), shown.load(), route, s.blockedRoutes, Instant.now());
+        if (repick == null) {
+          next = null;
+          break;
+        }
+        if (repick.id.equals(next.id)) {
+          break;
+        }
+        next = repick;
       }
     } catch (Exception e) {
       InAppLog.log("pick failed: " + e);
@@ -658,6 +673,14 @@ public final class OptikpiInAppController {
       showMoment(); // an older waiting pop-up may still have this visit
       return;
     }
+    InAppPopup bestNow =
+        ShowRules.pickPopupToShow(
+            s.getWaiting(), shown.load(), route, s.blockedRoutes, Instant.now());
+    if (bestNow == null || !bestNow.id.equals(picked.id)) {
+      InAppLog.log("drop " + picked.id + ": a newer delivery superseded it before publish");
+      showMoment();
+      return;
+    }
     // Not consumed yet: the pop-up stays waiting, and the visit unspent, until it is really drawn
     // (see didDraw). One that is dropped before that, expired during the image wait or hidden by
     // a screen change, can then be tried again instead of being lost.
@@ -667,6 +690,37 @@ public final class OptikpiInAppController {
 
   public void showTest(PopupContent content) {
     runOnMain(() -> showTestOnMain(content));
+  }
+
+  private static String imagePrefetchUrl(PopupContent content) {
+    String waitUrl = null;
+    if (content.rendersVideoMedia()) {
+      waitUrl = content.getEffectiveVideoPosterUrl();
+      if (waitUrl != null && waitUrl.startsWith("gradient:")) {
+        waitUrl = null;
+      }
+    } else if (content.drawsImage() && content.image != null && !content.image.isGradient()) {
+      waitUrl = content.image.url;
+    }
+    return waitUrl;
+  }
+
+  private void prefetchPopupImages(InAppPopup popup) {
+    PopupContent content = popup.content;
+    String waitUrl = imagePrefetchUrl(content);
+    if (content.rendersVideoMedia()) {
+      String poster = content.getEffectiveVideoPosterUrl();
+      if (content.image != null
+          && !content.image.isGradient()
+          && poster != null
+          && !poster.startsWith("gradient:")
+          && !poster.equals(content.image.url)) {
+        images.load(content.image.url);
+      }
+    }
+    if (waitUrl != null) {
+      images.awaitLoad(waitUrl, IMAGE_WAIT_MS);
+    }
   }
 
   private void showTestOnMain(PopupContent content) {
