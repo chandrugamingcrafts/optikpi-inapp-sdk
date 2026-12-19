@@ -1358,6 +1358,78 @@ describe('PopupClient & fetch lifecycle', () => {
     vi.useRealTimers();
   });
 
+  it('releases shown on pagehide before paint via durable intent when the mutex is busy', async () => {
+    const backing = createMemoryStorage();
+    let lockBusy = false;
+    const lockHeldAt = Date.now();
+    const storage: StorageAdapter = {
+      getItem: (k) => {
+        if (k === 'optikpi_inapp.lock' && lockBusy) return `${lockHeldAt}-busy`;
+        return backing.getItem(k);
+      },
+      setItem: (k, v) => backing.setItem(k, v),
+      removeItem: (k) => backing.removeItem(k)
+    };
+    const paintFrames = createSyncDoubleRaf();
+    const fetchMock = vi.fn<typeof globalThis.fetch>().mockImplementation(async (url) => {
+      if (String(url).endsWith('/v1/inapp/popups')) {
+        return new Response(
+          JSON.stringify({
+            popups: [
+              {
+                id: 'pop_unload_mutex',
+                trackingId: 'trk_unload_mutex',
+                createdAt: '2026-10-29T10:00:00Z',
+                content: { version: 1, layout: 'modal', size: 'md', title: 'Unload mutex' }
+              }
+            ],
+            nextCheckAfterSec: 60
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(null, { status: 204 });
+    });
+
+    const sdk = new OptikpiInAppController({
+      storage,
+      requestAnimationFrame: paintFrames.requestAnimationFrame,
+      cancelAnimationFrame: paintFrames.cancelAnimationFrame
+    });
+    await sdk.init({
+      apiKey: 'key',
+      playerToken: makeToken('p1', 'w1'),
+      baseUrl: 'https://dev.optikpi.com/apigw',
+      fetch: fetchMock
+    });
+
+    lockBusy = true;
+    window.dispatchEvent(new Event('pagehide'));
+    paintFrames.flushFrames();
+    expect(backing.getItem('optikpi_inapp.shown') ?? '').toContain('pop_unload_mutex');
+    expect(backing.getItem('optikpi_inapp.shown.release_intents') ?? '').toContain('pop_unload_mutex');
+    sdk.logout();
+
+    lockBusy = false;
+    const sdk2 = new OptikpiInAppController({
+      storage,
+      requestAnimationFrame: paintFrames.requestAnimationFrame,
+      cancelAnimationFrame: paintFrames.cancelAnimationFrame
+    });
+    await sdk2.init({
+      apiKey: 'key',
+      playerToken: makeToken('p1', 'w1'),
+      baseUrl: 'https://dev.optikpi.com/apigw',
+      fetch: fetchMock
+    });
+    expect(
+      document
+        .querySelector('[data-optikpi-inapp-host]')
+        ?.shadowRoot?.querySelector('[data-testid="optikpi-title"]')?.textContent
+    ).toBe('Unload mutex');
+    sdk2.logout();
+  });
+
   it('releases shown when pagehide happens before the second paint frame', async () => {
     const storage = createMemoryStorage();
     const paintFrames = createSyncDoubleRaf();

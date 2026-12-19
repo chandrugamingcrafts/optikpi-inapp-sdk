@@ -240,6 +240,8 @@ export type ShownStoreDeps = {
 
 export class ShownStore {
   static readonly STORAGE_KEY = 'optikpi_inapp.shown';
+  /** Popup ids queued for removal when a synchronous release could not persist (e.g. mutex busy on unload). */
+  static readonly RELEASE_INTENTS_KEY = 'optikpi_inapp.shown.release_intents';
   /** How long past popup expiry an id is kept (device clock may run ahead). */
   static readonly EXPIRY_GRACE_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -255,9 +257,15 @@ export class ShownStore {
   constructor(storage?: StorageAdapter, deps?: ShownStoreDeps) {
     this.storage = createSafeStorage(storage);
     this.now = deps?.now ?? (() => Date.now());
-    this.unsubscribeStorage = subscribeStorageKey(ShownStore.STORAGE_KEY, () => {
+    const invalidateCache = () => {
       this.cache = null;
-    });
+    };
+    const stopShown = subscribeStorageKey(ShownStore.STORAGE_KEY, invalidateCache);
+    const stopIntents = subscribeStorageKey(ShownStore.RELEASE_INTENTS_KEY, invalidateCache);
+    this.unsubscribeStorage = () => {
+      stopShown();
+      stopIntents();
+    };
   }
 
   private readEntries(): Map<string, number> {
@@ -301,16 +309,72 @@ export class ShownStore {
   private readEntriesForSelection(): Map<string, number> {
     const entries = this.readEntries();
     this.pruneEntries(entries);
+    this.consumeReleaseIntents(entries, false);
     return entries;
   }
 
   /** Prunes expired ids and persists when anything was removed. Caller must hold the storage lock. */
   private readPruneMaybePersist(): Map<string, number> {
     const entries = this.readEntries();
-    if (this.pruneEntries(entries)) {
+    const pruned = this.pruneEntries(entries);
+    const released = this.consumeReleaseIntents(entries, true);
+    if (pruned || released) {
       this.writeEntries(entries);
     }
     return entries;
+  }
+
+  private readReleaseIntentIds(): string[] {
+    return readJsonArray<unknown>(this.storage, ShownStore.RELEASE_INTENTS_KEY).filter(
+      (id): id is string => typeof id === 'string' && id.length > 0
+    );
+  }
+
+  private writeReleaseIntentIds(ids: string[]): void {
+    if (ids.length === 0) {
+      try {
+        this.storage.removeItem(ShownStore.RELEASE_INTENTS_KEY);
+      } catch {
+        // Best-effort cleanup.
+      }
+      return;
+    }
+    writeJsonArray(this.storage, ShownStore.RELEASE_INTENTS_KEY, ids);
+  }
+
+  /** Applies durable release intents; optionally clears them from storage after consumption. */
+  private consumeReleaseIntents(entries: Map<string, number>, persistIntentCleanup: boolean): boolean {
+    const intents = this.readReleaseIntentIds();
+    if (intents.length === 0) return false;
+    let changed = false;
+    for (const id of intents) {
+      if (entries.delete(id)) changed = true;
+    }
+    if (persistIntentCleanup) {
+      this.writeReleaseIntentIds([]);
+    }
+    return changed;
+  }
+
+  /** Records a release intent without the storage mutex (survives tab teardown). */
+  private recordReleaseIntentBestEffort(id: string): void {
+    try {
+      const intents = this.readReleaseIntentIds();
+      if (intents.includes(id)) return;
+      intents.push(id);
+      this.writeReleaseIntentIds(intents);
+    } catch {
+      // Intent is advisory; in-memory retry remains as a fast path.
+    }
+  }
+
+  private clearReleaseIntent(id: string): void {
+    try {
+      const intents = this.readReleaseIntentIds().filter((item) => item !== id);
+      this.writeReleaseIntentIds(intents);
+    } catch {
+      // Best-effort.
+    }
   }
 
   /** Always merge the latest shared IDs before selection/persistence. */
@@ -488,20 +552,24 @@ export class ShownStore {
           entries.delete(id);
           this.cache = new Set(this.entryIds(entries));
           if (!this.writeEntries(entries)) {
+            this.recordReleaseIntentBestEffort(id);
             this.pendingReleaseIds.add(id);
             this.scheduleReleaseRetry();
             this.cache = null;
             return;
           }
           this.pendingReleaseIds.delete(id);
+          this.clearReleaseIntent(id);
         },
         () => {
+          this.recordReleaseIntentBestEffort(id);
           this.pendingReleaseIds.add(id);
           this.scheduleReleaseRetry();
           this.cache = null;
         }
       );
     } catch {
+      this.recordReleaseIntentBestEffort(id);
       this.pendingReleaseIds.add(id);
       this.scheduleReleaseRetry();
       this.cache = null;
@@ -510,6 +578,7 @@ export class ShownStore {
 
   private cancelPendingRelease(id: string): void {
     this.pendingReleaseIds.delete(id);
+    this.clearReleaseIntent(id);
   }
 
   private scheduleReleaseRetry(): void {

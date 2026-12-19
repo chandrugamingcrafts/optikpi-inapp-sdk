@@ -1674,6 +1674,34 @@ describe('ShownStore cross-tab sync', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
+  it('applies a durable release intent after teardown when the mutex blocked release', () => {
+    const backing = createMemoryStorage();
+    backing.setItem(ShownStore.STORAGE_KEY, JSON.stringify(['pop_intent']));
+    let lockBusy = true;
+    const lockHeldAt = Date.now();
+    const storage: StorageAdapter = {
+      getItem: (k) => {
+        if (k === 'optikpi_inapp.lock' && lockBusy) return `${lockHeldAt}-busy`;
+        return backing.getItem(k);
+      },
+      setItem: (k, v) => backing.setItem(k, v),
+      removeItem: (k) => backing.removeItem(k)
+    };
+    const store = new ShownStore(storage);
+    expect(store.has('pop_intent')).toBe(true);
+
+    store.releaseShown('pop_intent');
+    expect(backing.getItem(ShownStore.STORAGE_KEY) ?? '').toContain('pop_intent');
+    expect(backing.getItem(ShownStore.RELEASE_INTENTS_KEY) ?? '').toContain('pop_intent');
+
+    store.dispose();
+    lockBusy = false;
+    const reopened = new ShownStore(storage);
+    expect(reopened.has('pop_intent')).toBe(false);
+    expect(reopened.claimShown('pop_intent')).toBe('won');
+    reopened.dispose();
+  });
+
   it('retries releaseShown when the storage mutex is busy', async () => {
     vi.useFakeTimers();
     const backing = createMemoryStorage();
