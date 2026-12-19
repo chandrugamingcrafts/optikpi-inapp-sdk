@@ -563,7 +563,9 @@ public final class OptikpiInAppController {
               + " s");
       flush(s);
       fetchSucceeded = true;
-      main.post(this::showMoment);
+      if (!force) {
+        main.post(this::showMoment);
+      }
     } catch (PopupHttpException e) {
       InAppLog.log("fetch failed: " + e);
       authFailure = e.isAuthFailure();
@@ -619,7 +621,7 @@ public final class OptikpiInAppController {
       return;
     }
     refreshInFlight = false;
-    if (!fetchSucceeded && !authFailure) {
+    if (!authFailure) {
       showMoment();
     }
   }
