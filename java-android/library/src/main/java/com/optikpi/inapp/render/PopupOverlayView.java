@@ -10,7 +10,6 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.ViewTreeObserver;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -477,19 +476,14 @@ public final class PopupOverlayView extends FrameLayout {
     scroll.addView(
         contentColumn,
         new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
-    scroll
-        .getViewTreeObserver()
-        .addOnGlobalLayoutListener(
-            new ViewTreeObserver.OnGlobalLayoutListener() {
-              @Override
-              public void onGlobalLayout() {
-                int pad = scroll.getPaddingTop() + scroll.getPaddingBottom();
-                int viewport = scroll.getHeight() - pad;
-                if (viewport > 0) {
-                  contentColumn.setMinimumHeight(viewport);
-                }
-              }
-            });
+    scroll.addOnLayoutChangeListener(
+        (v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+          int pad = scroll.getPaddingTop() + scroll.getPaddingBottom();
+          int viewport = scroll.getHeight() - pad;
+          if (viewport > 0) {
+            contentColumn.setMinimumHeight(viewport);
+          }
+        });
   }
 
   private void buildModal() {
