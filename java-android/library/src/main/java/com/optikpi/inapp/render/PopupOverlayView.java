@@ -409,6 +409,21 @@ public final class PopupOverlayView extends FrameLayout {
         getContext(), content.video, content.image, images, placeholderArgb);
   }
 
+  /** Stacked modal/fullscreen band: preserve legacy image {@code tapAction} like {@link #imageView}. */
+  private View stackedBandMediaView(int placeholderArgb) {
+    View media = mediaView(placeholderArgb);
+    if (content.image != null) {
+      if (content.image.alt != null && !content.image.alt.isEmpty()) {
+        media.setContentDescription(content.image.alt);
+      }
+      if (content.image.tapAction != null) {
+        media.setClickable(true);
+        media.setOnClickListener(v -> callbacks.onImageTap());
+      }
+    }
+    return media;
+  }
+
   private View imageTapSpacer() {
     View spacer = new View(getContext());
     if (content.image != null) {
@@ -475,7 +490,7 @@ public final class PopupOverlayView extends FrameLayout {
       column.setOrientation(LinearLayout.VERTICAL);
       if (content.hasMedia()) {
         column.addView(
-            mediaView(content.theme.text),
+            stackedBandMediaView(content.theme.text),
             new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(modalImageBandHeightDp())));
       }
       LinearLayout body = new LinearLayout(getContext());
@@ -526,14 +541,17 @@ public final class PopupOverlayView extends FrameLayout {
         contentColumn.addView(buttonRow);
       }
       ScrollView scroll = new ScrollView(getContext());
+      scroll.setFillViewport(true);
+      FrameLayout scrollHost = new FrameLayout(getContext());
+      FrameLayout.LayoutParams columnParams =
+          new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+      columnParams.gravity = mobileModalContentGravity(effectiveLevel);
+      scrollHost.addView(contentColumn, columnParams);
       scroll.addView(
-          contentColumn,
-          new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+          scrollHost,
+          new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
       scroll.setPadding(dp(20), dp(40), dp(20), dp(20));
-      LayoutParams scrollParams =
-          new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT);
-      scrollParams.gravity = mobileModalContentGravity(effectiveLevel);
-      mediaStack.addView(scroll, scrollParams);
+      mediaStack.addView(scroll, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
     } else {
       LinearLayout contentColumn = mediaContentColumn(buttons, MEDIA_TEXT_COLOR, effectiveLevel);
       contentColumn.setMinimumHeight(minHeight);
@@ -573,7 +591,7 @@ public final class PopupOverlayView extends FrameLayout {
     column.setOrientation(LinearLayout.VERTICAL);
     if (hasImage) {
       column.addView(
-          mediaView(content.theme.text),
+          stackedBandMediaView(content.theme.text),
           new LinearLayout.LayoutParams(
               LayoutParams.MATCH_PARENT, Math.round(screenH * 0.52f)));
     }
@@ -1106,13 +1124,17 @@ public final class PopupOverlayView extends FrameLayout {
       measureChild(
           scroll, widthSpec, MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
       int contentHeight = scroll.getMeasuredHeight();
-      if (MeasureSpec.getMode(heightMeasureSpec) == MeasureSpec.AT_MOST) {
+      int heightMode = MeasureSpec.getMode(heightMeasureSpec);
+      int layoutHeight = contentHeight;
+      if (heightMode == MeasureSpec.EXACTLY) {
+        layoutHeight = MeasureSpec.getSize(heightMeasureSpec);
+      } else if (heightMode == MeasureSpec.AT_MOST) {
         int cap = MeasureSpec.getSize(heightMeasureSpec);
         if (cap > 0) {
-          contentHeight = Math.min(contentHeight, cap);
+          layoutHeight = Math.min(contentHeight, cap);
         }
       }
-      int heightSpec = MeasureSpec.makeMeasureSpec(contentHeight, MeasureSpec.EXACTLY);
+      int heightSpec = MeasureSpec.makeMeasureSpec(layoutHeight, MeasureSpec.EXACTLY);
       for (int i = 0; i < getChildCount(); i++) {
         if (i != SCROLL_CHILD_INDEX) {
           measureChild(getChildAt(i), widthSpec, heightSpec);
@@ -1120,7 +1142,7 @@ public final class PopupOverlayView extends FrameLayout {
       }
       scroll.measure(widthSpec, heightSpec);
       setMeasuredDimension(
-          resolveSize(width, widthMeasureSpec), resolveSize(contentHeight, heightMeasureSpec));
+          resolveSize(width, widthMeasureSpec), resolveSize(layoutHeight, heightMeasureSpec));
     }
 
     @Override
