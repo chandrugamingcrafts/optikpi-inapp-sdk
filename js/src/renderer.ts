@@ -24,6 +24,13 @@ const MODAL_WIDTH_PX: Record<WebModalSize, number> = WEB_SDK_MODAL_WIDTH_PX;
 
 const MODAL_MIN_HEIGHT_PX: Record<WebModalSize, number> = WEB_SDK_MODAL_MIN_HEIGHT_PX;
 
+/** Top media band for legacy stacked Web modals — keep in sync with `modalImageBandClass` (desktop). */
+const MODAL_LEGACY_BAND_HEIGHT_PX: Record<WebModalSize, number> = {
+  sm: 112,
+  md: 160,
+  lg: 176
+};
+
 function webImageOnlyAspectRatio(size: WebModalSize): string {
   return size === 'lg' ? '16 / 9' : '4 / 5';
 }
@@ -100,6 +107,79 @@ function createCloseIconSvg(doc: Document): SVGSVGElement {
 }
 
 type ImageTapAction = { type: 'url'; value: string; openInNewTab: boolean };
+
+/**
+ * Appends cover image or video (with optional still backing) inside `mediaHost`.
+ */
+function appendCoverMediaToHost(
+  doc: Document,
+  mediaHost: HTMLElement,
+  popup: ResolvedWebPopup,
+  attachTap: (el: HTMLElement, mediaLabel?: string) => void,
+  onNoMedia: () => void
+): void {
+  if (popup.video?.url) {
+    const stillImage = popup.image;
+    const posterUrl = popup.video.posterUrl?.trim() || stillImage?.url?.trim() || undefined;
+
+    let videoFailed = false;
+    let backingImageAvailable = false;
+    let videoParent: HTMLElement = mediaHost;
+
+    if (stillImage?.url) {
+      const stack = doc.createElement('div');
+      stack.className = 'optikpi-media-stack';
+      stack.setAttribute('data-testid', 'optikpi-media-stack');
+      backingImageAvailable = true;
+      const backingEl = createStillImageElement(doc, stillImage, () => {
+        backingImageAvailable = false;
+        if (videoFailed) onNoMedia();
+      });
+      attachTap(backingEl, stillImage.alt);
+      stack.appendChild(backingEl);
+      mediaHost.appendChild(stack);
+      videoParent = stack;
+    }
+
+    const videoEl = doc.createElement('video');
+    videoEl.src = popup.video.url;
+    if (posterUrl) {
+      videoEl.poster = posterUrl;
+    }
+    videoEl.preload = 'auto';
+    videoEl.autoplay = true;
+    videoEl.muted = true;
+    videoEl.loop = popup.video.loop;
+    videoEl.playsInline = true;
+    videoEl.setAttribute('autoplay', '');
+    videoEl.setAttribute('muted', '');
+    if (popup.video.loop) {
+      videoEl.setAttribute('loop', '');
+    }
+    videoEl.setAttribute('playsinline', '');
+    videoEl.setAttribute('data-testid', 'optikpi-video');
+    videoEl.className = 'optikpi-media';
+    attachTap(videoEl, stillImage?.alt);
+
+    videoEl.addEventListener('error', () => {
+      if (!videoEl.isConnected) return;
+      videoFailed = true;
+      videoEl.remove();
+      if (!backingImageAvailable) {
+        onNoMedia();
+      }
+    });
+
+    videoParent.appendChild(videoEl);
+    return;
+  }
+
+  if (popup.image?.url) {
+    const imgEl = createStillImageElement(doc, popup.image, onNoMedia);
+    attachTap(imgEl, popup.image.alt);
+    mediaHost.appendChild(imgEl);
+  }
+}
 
 function attachTappableMedia(
   el: HTMLElement,
@@ -186,6 +266,15 @@ const SHADOW_STYLES = `
 .optikpi-modal--image-only {
   flex: 0 0 auto;
   min-height: 0;
+}
+.optikpi-modal--legacy-stacked {
+  color: inherit;
+}
+.optikpi-legacy-band {
+  position: relative;
+  width: 100%;
+  flex-shrink: 0;
+  overflow: hidden;
 }
 .optikpi-media-stack {
   position: absolute;
@@ -490,9 +579,15 @@ export function renderModalPopup(
   modal.className = 'optikpi-modal';
   modal.setAttribute('role', 'dialog');
   modal.setAttribute('aria-modal', 'true');
-  modal.setAttribute('data-testid', 'optikpi-modal');
+  modal.setAttribute(
+    'data-testid',
+    popup.legacyStacked ? 'optikpi-legacy-modal' : 'optikpi-modal'
+  );
   modal.setAttribute('data-size', popup.size);
   modal.setAttribute('data-content-level', String(popup.contentLevel));
+  if (popup.legacyStacked) {
+    modal.classList.add('optikpi-modal--legacy-stacked');
+  }
 
   let foregroundColor = popup.showMedia ? '#FFFFFF' : popup.theme.text;
   modal.style.background = popup.theme.background;
@@ -577,72 +672,22 @@ export function renderModalPopup(
     }
   });
 
-  // Media background (MP4 video with fallback to still image, or still image / gradient)
-  if (popup.showMedia) {
-    const attachTap = (el: HTMLElement, mediaLabel?: string) => {
-      if (!popup.imageTapAction) return;
-      attachTappableMedia(el, mediaLabel, popup.imageTapAction, callbacks.onImageTap);
-    };
+  const attachTap = (el: HTMLElement, mediaLabel?: string) => {
+    if (!popup.imageTapAction) return;
+    attachTappableMedia(el, mediaLabel, popup.imageTapAction, callbacks.onImageTap);
+  };
 
-    if (popup.video?.url) {
-      const stillImage = popup.image;
-      const posterUrl =
-        popup.video.posterUrl?.trim() || stillImage?.url?.trim() || undefined;
+  const hasBandMedia = Boolean(popup.video?.url || popup.image?.url);
 
-      let mediaHost: HTMLElement = modal;
-      let videoFailed = false;
-      let backingImageAvailable = false;
-
-      if (stillImage?.url) {
-        const stack = doc.createElement('div');
-        stack.className = 'optikpi-media-stack';
-        stack.setAttribute('data-testid', 'optikpi-media-stack');
-        backingImageAvailable = true;
-        const backingEl = createStillImageElement(doc, stillImage, () => {
-          backingImageAvailable = false;
-          if (videoFailed) enterNoMediaState();
-        });
-        attachTap(backingEl, stillImage.alt);
-        stack.appendChild(backingEl);
-        modal.appendChild(stack);
-        mediaHost = stack;
-      }
-
-      const videoEl = doc.createElement('video');
-      videoEl.src = popup.video.url;
-      if (posterUrl) {
-        videoEl.poster = posterUrl;
-      }
-      videoEl.preload = 'auto';
-      videoEl.autoplay = true;
-      videoEl.muted = true;
-      videoEl.loop = popup.video.loop;
-      videoEl.playsInline = true;
-      videoEl.setAttribute('autoplay', '');
-      videoEl.setAttribute('muted', '');
-      if (popup.video.loop) {
-        videoEl.setAttribute('loop', '');
-      }
-      videoEl.setAttribute('playsinline', '');
-      videoEl.setAttribute('data-testid', 'optikpi-video');
-      videoEl.className = 'optikpi-media';
-      attachTap(videoEl, stillImage?.alt);
-
-      videoEl.addEventListener('error', () => {
-        if (!videoEl.isConnected) return;
-        videoFailed = true;
-        videoEl.remove();
-        if (!backingImageAvailable) {
-          enterNoMediaState();
-        }
-      });
-
-      mediaHost.appendChild(videoEl);
-    } else if (popup.image?.url) {
-      const imgEl = createStillImageElement(doc, popup.image, enterNoMediaState);
-      attachTap(imgEl, popup.image.alt);
-      modal.appendChild(imgEl);
-    }
+  if (popup.legacyStacked && hasBandMedia) {
+    const band = doc.createElement('div');
+    band.className = 'optikpi-legacy-band';
+    band.setAttribute('data-testid', 'optikpi-legacy-band');
+    band.style.height = `${MODAL_LEGACY_BAND_HEIGHT_PX[popup.size]}px`;
+    appendCoverMediaToHost(doc, band, popup, attachTap, () => undefined);
+    modal.appendChild(band);
+  } else if (popup.showMedia) {
+    appendCoverMediaToHost(doc, modal, popup, attachTap, enterNoMediaState);
   }
 
   // Media overlay
@@ -661,7 +706,10 @@ export function renderModalPopup(
     closeBtn.type = 'button';
     closeBtn.setAttribute('aria-label', 'Close');
     closeBtn.setAttribute('data-testid', 'optikpi-close');
-    const darkSurface = popup.showMedia || isDarkHex(popup.theme.background);
+    const darkSurface =
+      popup.showMedia ||
+      (popup.legacyStacked && hasBandMedia) ||
+      isDarkHex(popup.theme.background);
     closeBtn.className = `optikpi-close ${
       popup.close.position === 'topLeft' ? 'optikpi-close-left' : 'optikpi-close-right'
     }`;
@@ -680,6 +728,10 @@ export function renderModalPopup(
   contentEl.className = 'optikpi-content';
   contentEl.setAttribute('data-testid', 'optikpi-content');
   contentEl.style.justifyContent = 'flex-start';
+  if (popup.legacyStacked) {
+    contentEl.style.background = popup.theme.background;
+    contentEl.style.color = popup.theme.text;
+  }
 
   const contentInner = doc.createElement('div');
   contentInner.className =

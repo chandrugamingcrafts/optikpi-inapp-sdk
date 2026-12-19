@@ -6,6 +6,9 @@ export {
   parseInAppPopup,
   parsePopupColor,
   parsePopupContent,
+  hasFullBleedBackgroundMedia,
+  resolveFullscreenBackground,
+  resolveMediaPlacement,
   resolveWebButtonAction,
   resolveWebContentLevel,
   resolveWebImage,
@@ -13,7 +16,9 @@ export {
   resolveWebLayout,
   resolveWebOverlay,
   resolveWebPopup,
-  resolveWebSize
+  resolveWebSize,
+  usesDisplayedFullBleedBackgroundMedia,
+  usesLegacyStackedPopupForLayout
 } from './parser';
 
 export { readPlayerTokenClaims } from './playerToken';
@@ -52,6 +57,7 @@ export type {
   PopupFullscreenBackground,
   PopupImage,
   PopupLayout,
+  PopupMediaPlacement,
   PopupOverlay,
   PopupPosition,
   PopupSize,

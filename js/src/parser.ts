@@ -13,6 +13,7 @@ import type {
   PopupFullscreenBackground,
   PopupImage,
   PopupLayout,
+  PopupMediaPlacement,
   PopupOverlay,
   PopupPosition,
   PopupSize,
@@ -436,6 +437,11 @@ export function parsePopupContent(input: unknown): PopupContent | null {
     : undefined;
   const delivery = parseDelivery(json.delivery);
 
+  const mediaPlacement: PopupMediaPlacement | undefined =
+    json.mediaPlacement === 'background' || json.mediaPlacement === 'modal'
+      ? json.mediaPlacement
+      : undefined;
+
   const fullscreenBackground: PopupFullscreenBackground | undefined =
     json.fullscreenBackground === 'image' || json.fullscreenBackground === 'color'
       ? json.fullscreenBackground
@@ -484,6 +490,7 @@ export function parsePopupContent(input: unknown): PopupContent | null {
   if (autoDismissSec !== undefined) content.autoDismissSec = autoDismissSec;
   if (mergeTags !== undefined) content.mergeTags = mergeTags;
   if (delivery !== undefined) content.delivery = delivery;
+  if (mediaPlacement !== undefined) content.mediaPlacement = mediaPlacement;
   if (fullscreenBackground !== undefined) content.fullscreenBackground = fullscreenBackground;
   if (overlay !== undefined) content.overlay = overlay;
   if (contentLevel !== undefined) content.contentLevel = contentLevel;
@@ -698,6 +705,103 @@ export function resolveWebImageTapAction(
   };
 }
 
+export type PopupPreviewChannel = 'mobile' | 'web';
+
+/** Resolves the effective full-screen background type, defaulting to image when media is set. */
+export function resolveFullscreenBackground(content: PopupContent): PopupFullscreenBackground {
+  return (
+    content.fullscreenBackground ??
+    (content.image?.url || content.video?.url ? 'image' : 'color')
+  );
+}
+
+/** True when mobile modal at the 300×250 IAB slot always uses in-card media, never full background. */
+export function isMobileIabFixedSizeModal(content: PopupContent): boolean {
+  return content.layout === 'modal' && content.size === 'iab_300x250';
+}
+
+/**
+ * Resolves whether image/video fills the popup or stays in the card band.
+ * Older rows with no placement keep card placement when they also have no background fields.
+ */
+export function resolveMediaPlacement(
+  content: PopupContent,
+  channel: PopupPreviewChannel = 'mobile'
+): PopupMediaPlacement {
+  if (channel === 'mobile' && isMobileIabFixedSizeModal(content)) {
+    return 'modal';
+  }
+  if (content.mediaPlacement === 'background' || content.mediaPlacement === 'modal') {
+    return content.mediaPlacement;
+  }
+  if (
+    (content.layout === 'fullscreen' || content.layout === 'modal') &&
+    content.fullscreenBackground == null &&
+    content.overlay == null
+  ) {
+    return 'modal';
+  }
+  return 'background';
+}
+
+/** True when media sits in a card band above copy for the given layout (Web uses `modal` for checks). */
+export function usesLegacyStackedPopupForLayout(
+  content: PopupContent,
+  layout: PopupLayout,
+  channel: PopupPreviewChannel = 'mobile'
+): boolean {
+  return (
+    (layout === 'fullscreen' || layout === 'modal') &&
+    resolveMediaPlacement(content, channel) === 'modal'
+  );
+}
+
+/** True when full-bleed placement has mobile or Web background media attached. */
+export function hasFullBleedBackgroundMedia(content: PopupContent): boolean {
+  if (content.image?.url || content.video?.url) {
+    return true;
+  }
+  if (content.webImage?.url) {
+    return true;
+  }
+  if (content.webVideo?.url) {
+    return true;
+  }
+  const webVideo = resolveWebVideo(content);
+  return Boolean(webVideo?.url);
+}
+
+/**
+ * True when preview actually paints full-bleed media behind copy (matches PopupRenderer).
+ * Honors `fullscreenBackground: 'color'` so retained attachments stay stored but hidden.
+ */
+export function usesDisplayedFullBleedBackgroundMedia(
+  content: PopupContent,
+  channel: PopupPreviewChannel = 'web'
+): boolean {
+  const layoutForStackedMediaCheck = channel === 'web' ? 'modal' : content.layout;
+  if (usesLegacyStackedPopupForLayout(content, layoutForStackedMediaCheck, channel)) {
+    return false;
+  }
+  if (resolveMediaPlacement(content, channel) !== 'background') {
+    return false;
+  }
+  const hasMedia =
+    channel === 'web'
+      ? hasFullBleedBackgroundMedia(content)
+      : Boolean(content.image?.url || content.video?.url);
+  if (!hasMedia) {
+    return false;
+  }
+  if (content.fullscreenBackground === 'color') {
+    return false;
+  }
+  if (content.layout === 'fullscreen') {
+    return resolveFullscreenBackground(content) === 'image';
+  }
+  return true;
+}
+
 /**
  * Resolves the media overlay style. Prefers structured overlay fields (`mode`, `color`, `endColor`,
  * `angle`); uses `overlay.css` only when structured fields are missing.
@@ -732,7 +836,6 @@ export function resolveWebOverlay(
 export function resolveWebPopup(content: PopupContent): ResolvedWebPopup {
   const layout = resolveWebLayout(content);
   const size = resolveWebSize(content);
-  const contentLevel = resolveWebContentLevel(content);
   const image = resolveWebImage(content);
   const video = resolveWebVideo(content);
   const imageTapAction = resolveWebImageTapAction(content);
@@ -745,6 +848,7 @@ export function resolveWebPopup(content: PopupContent): ResolvedWebPopup {
       image,
       video,
       showMedia: Boolean(image?.url || video?.url),
+      legacyStacked: false,
       overlay: null,
       buttons: [],
       imageTapAction,
@@ -753,9 +857,9 @@ export function resolveWebPopup(content: PopupContent): ResolvedWebPopup {
     };
   }
 
-  const backgroundType: PopupFullscreenBackground =
-    content.fullscreenBackground ?? (image?.url || video?.url ? 'image' : 'color');
-  const showMedia = backgroundType === 'image' && Boolean(image?.url || video?.url);
+  const legacyStacked = usesLegacyStackedPopupForLayout(content, 'modal', 'web');
+  const showMedia = usesDisplayedFullBleedBackgroundMedia(content, 'web');
+  const resolvedContentLevel = legacyStacked ? 3 : resolveWebContentLevel(content);
 
   const buttons = content.buttons.slice(0, 2).map((button) => ({
     label: button.label,
@@ -767,12 +871,13 @@ export function resolveWebPopup(content: PopupContent): ResolvedWebPopup {
   return {
     layout: 'modal',
     size,
-    contentLevel,
+    contentLevel: resolvedContentLevel,
     title: content.title,
     body: content.body,
     image,
     video,
     showMedia,
+    legacyStacked,
     overlay: resolveWebOverlay(content.overlay, content.theme.overlayOpacity),
     buttons,
     imageTapAction,

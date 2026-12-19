@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "layout": "modal",
+  "size": "md",
+  "close": {
+    "show": true,
+    "position": "topRight",
+    "tapOutsideToClose": true
+  },
+  "theme": {
+    "background": "#FFFFFF",
+    "text": "#101828",
+    "primary": "#7F56D9",
+    "overlayOpacity": 0.5,
+    "radius": 16
+  },
+  "image": {
+    "url": "https://cdn.example/legacy-band.jpg",
+    "alt": "Promo"
+  },
+  "title": "Welcome offer",
+  "body": "Stacked modal with image band and themed panel.",
+  "buttons": [
+    {
+      "label": "Play now",
+      "style": "primary",
+      "action": { "type": "dismiss" }
+    }
+  ],
+  "webLayout": "modal",
+  "webSize": "md"
+}

@@ -7,11 +7,15 @@ import {
   resolveWebImageTapAction,
   resolveWebLayout,
   resolveWebOverlay,
+  resolveMediaPlacement,
   resolveWebPopup,
   resolveWebSize,
-  resolveWebVideo
+  resolveWebVideo,
+  usesDisplayedFullBleedBackgroundMedia,
+  usesLegacyStackedPopupForLayout
 } from '../src/parser';
 import sampleFullscreenGif from './fixtures/sample-fullscreen-gif.json';
+import sampleLegacyStackedModal from './fixtures/sample-legacy-stacked-modal.json';
 import sampleModalVideo from './fixtures/sample-modal-video.json';
 
 describe('web resolution & sample fixtures', () => {
@@ -27,6 +31,19 @@ describe('web resolution & sample fixtures', () => {
     expect(wrapped).toEqual(direct);
   });
 
+  it('treats legacy rows without placement or overlay as stacked (not full-bleed)', () => {
+    const content = parsePopupContent(sampleLegacyStackedModal);
+    expect(content).not.toBeNull();
+    expect(resolveMediaPlacement(content!, 'web')).toBe('modal');
+    expect(usesLegacyStackedPopupForLayout(content!, 'modal', 'web')).toBe(true);
+    expect(usesDisplayedFullBleedBackgroundMedia(content!, 'web')).toBe(false);
+
+    const resolved = resolveWebPopup(content!);
+    expect(resolved.legacyStacked).toBe(true);
+    expect(resolved.showMedia).toBe(false);
+    expect(resolved.contentLevel).toBe(3);
+  });
+
   it('parses and resolves Sample 1 (modal + MP4 video)', () => {
     const content = parsePopupContent(sampleModalVideo);
     expect(content).not.toBeNull();
@@ -35,6 +52,7 @@ describe('web resolution & sample fixtures', () => {
     expect(resolved.layout).toBe('modal');
     expect(resolved.size).toBe('md');
     expect(resolved.contentLevel).toBe(3);
+    expect(resolved.legacyStacked).toBe(false);
     expect(resolved.showMedia).toBe(true);
     expect(resolved.video).toEqual({
       url: sampleModalVideo.video.url,
@@ -63,6 +81,7 @@ describe('web resolution & sample fixtures', () => {
     expect(resolved.layout).toBe('modal');
     expect(resolved.size).toBe('md');
     expect(resolved.contentLevel).toBe(3);
+    expect(resolved.legacyStacked).toBe(false);
     expect(resolved.showMedia).toBe(true);
     expect(resolved.image).toEqual(sampleFullscreenGif.webImage);
     expect(resolved.overlay).toEqual({

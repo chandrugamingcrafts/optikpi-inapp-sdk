@@ -14,6 +14,9 @@ export type PopupPosition = 'top' | 'bottom' | 'center' | 'topRight' | 'bottomRi
 
 export type PopupFullscreenBackground = 'image' | 'color';
 
+/** Whether attached media fills the card (`background`) or sits in the top band (`modal`). */
+export type PopupMediaPlacement = 'background' | 'modal';
+
 export type PopupContentLevel = 1 | 2 | 3 | 4;
 
 /** Web modal content placement: 1 = Top, 2 = Center, 3 = Bottom. */
@@ -151,6 +154,7 @@ export type PopupContent = {
   autoDismissSec?: number;
   mergeTags?: string[];
   delivery?: PopupDelivery;
+  mediaPlacement?: PopupMediaPlacement;
   fullscreenBackground?: PopupFullscreenBackground;
   overlay?: PopupOverlay;
   contentLevel?: PopupContentLevel;
@@ -216,6 +220,8 @@ export type ResolvedWebPopup = {
   image?: PopupWebImage;
   video?: PopupVideo;
   showMedia: boolean;
+  /** In-card media band above themed copy (legacy modal / old rows without full-bleed fields). */
+  legacyStacked: boolean;
   overlay: ResolvedWebOverlay | null;
   buttons: Array<{
     label: string;

@@ -4,7 +4,22 @@ import { renderImageOnlyPopup, renderModalPopup, renderWebPopup } from '../src/r
 import { OptikpiInAppController } from '../src/sdk';
 import type { StorageAdapter } from '../src/storage';
 import sampleFullscreenGif from './fixtures/sample-fullscreen-gif.json';
+import sampleLegacyStackedModal from './fixtures/sample-legacy-stacked-modal.json';
 import sampleModalVideo from './fixtures/sample-modal-video.json';
+
+/** Marks popup 2.0 full-bleed Web modal (not legacy stacked band). */
+function fullBleedWebModalFields() {
+  return {
+    mediaPlacement: 'background' as const,
+    overlay: { mode: 'solid' as const, color: '#000000', opacity: 0.45 }
+  };
+}
+
+function queryModalRoot(shadowRoot: ShadowRoot): HTMLElement | null {
+  return shadowRoot.querySelector<HTMLElement>(
+    '[data-testid="optikpi-modal"], [data-testid="optikpi-legacy-modal"]'
+  );
+}
 
 function createMemoryStorage(): StorageAdapter {
   const data = new Map<string, string>();
@@ -20,6 +35,24 @@ function createMemoryStorage(): StorageAdapter {
 describe('Modal renderer (Shadow DOM)', () => {
   afterEach(() => {
     document.body.innerHTML = '';
+  });
+
+  it('renders legacy stacked modal with band media and no full-bleed overlay', () => {
+    const resolved = resolveWebPopup(parsePopupContent(sampleLegacyStackedModal)!);
+    const handle = renderModalPopup(resolved, {
+      onButtonClick: vi.fn(),
+      onImageTap: vi.fn(),
+      onDismiss: vi.fn()
+    });
+
+    expect(handle.shadowRoot.querySelector('[data-testid="optikpi-legacy-modal"]')).not.toBeNull();
+    expect(handle.shadowRoot.querySelector('[data-testid="optikpi-legacy-band"]')).not.toBeNull();
+    expect(handle.shadowRoot.querySelector('[data-testid="optikpi-overlay"]')).toBeNull();
+
+    const title = handle.shadowRoot.querySelector('[data-testid="optikpi-title"]');
+    expect(title?.textContent).toBe('Welcome offer');
+
+    handle.destroy();
   });
 
   it('renders Sample 1 with muted/loop/playsInline video and falls back to img on video error', () => {
@@ -184,7 +217,8 @@ describe('Modal renderer (Shadow DOM)', () => {
       title: 'Centered',
       close: { show: true, position: 'topRight', tapOutsideToClose: false },
       webContentLevel: 2,
-      buttons: []
+      buttons: [],
+      ...fullBleedWebModalFields()
     })!;
     const resolved = resolveWebPopup(content);
     expect(resolved.contentLevel).toBe(2);
@@ -311,7 +345,8 @@ describe('Modal renderer (Shadow DOM)', () => {
       title: 'Headline',
       body: longBody,
       webContentLevel: 2,
-      buttons: []
+      buttons: [],
+      ...fullBleedWebModalFields()
     })!;
     const resolved = resolveWebPopup(content);
     const heightSpy = vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(320);
@@ -336,7 +371,8 @@ describe('Modal renderer (Shadow DOM)', () => {
       layout: 'modal',
       size: 'lg',
       title: 'Tall',
-      buttons: []
+      buttons: [],
+      ...fullBleedWebModalFields()
     })!;
     const resolved = resolveWebPopup(content);
 
@@ -347,7 +383,7 @@ describe('Modal renderer (Shadow DOM)', () => {
       onDismiss: vi.fn()
     });
 
-    const modal = handle.shadowRoot.querySelector<HTMLElement>('[data-testid="optikpi-modal"]');
+    const modal = queryModalRoot(handle.shadowRoot);
     expect(modal?.style.getPropertyValue('--optikpi-modal-target-min')).toBe('500px');
     const styles = handle.shadowRoot.querySelector('style')!.textContent ?? '';
     expect(styles).toContain('min-height: min(var(--optikpi-modal-target-min');
@@ -374,7 +410,8 @@ describe('Modal renderer (Shadow DOM)', () => {
       buttons: [
         { label: 'Primary', style: 'primary', action: { type: 'dismiss' } },
         { label: 'Secondary', style: 'secondary', action: { type: 'dismiss' } }
-      ]
+      ],
+      ...fullBleedWebModalFields()
     })!;
     const resolved = resolveWebPopup(content);
     const handle = renderModalPopup(resolved, {
@@ -383,7 +420,7 @@ describe('Modal renderer (Shadow DOM)', () => {
       onDismiss: vi.fn()
     });
 
-    const modal = handle.shadowRoot.querySelector<HTMLElement>('[data-testid="optikpi-modal"]')!;
+    const modal = queryModalRoot(handle.shadowRoot)!;
     expect(modal.style.color).toBe('rgb(255, 255, 255)');
 
     const img = handle.shadowRoot.querySelector<HTMLImageElement>('[data-testid="optikpi-image"]')!;
@@ -454,7 +491,8 @@ describe('Modal renderer (Shadow DOM)', () => {
       buttons: [
         { label: 'Primary', style: 'primary', action: { type: 'dismiss' } },
         { label: 'Secondary', style: 'secondary', action: { type: 'dismiss' } }
-      ]
+      ],
+      ...fullBleedWebModalFields()
     })!;
     const resolved = resolveWebPopup(content);
     const handle = renderModalPopup(resolved, {
@@ -463,7 +501,7 @@ describe('Modal renderer (Shadow DOM)', () => {
       onDismiss: vi.fn()
     });
 
-    const modal = handle.shadowRoot.querySelector<HTMLElement>('[data-testid="optikpi-modal"]')!;
+    const modal = queryModalRoot(handle.shadowRoot)!;
     expect(modal.style.color).toBe('rgb(255, 255, 255)');
 
     const video = handle.shadowRoot.querySelector<HTMLVideoElement>('[data-testid="optikpi-video"]')!;
@@ -498,7 +536,8 @@ describe('Modal renderer (Shadow DOM)', () => {
       buttons: [
         { label: 'Primary', style: 'primary', action: { type: 'dismiss' } },
         { label: 'Secondary', style: 'secondary', action: { type: 'dismiss' } }
-      ]
+      ],
+      ...fullBleedWebModalFields()
     })!;
     const resolved = resolveWebPopup(content);
     const handle = renderModalPopup(resolved, {
@@ -507,7 +546,7 @@ describe('Modal renderer (Shadow DOM)', () => {
       onDismiss: vi.fn()
     });
 
-    const modal = handle.shadowRoot.querySelector<HTMLElement>('[data-testid="optikpi-modal"]')!;
+    const modal = queryModalRoot(handle.shadowRoot)!;
     expect(modal.style.color).toBe('rgb(255, 255, 255)');
 
     const img = handle.shadowRoot.querySelector<HTMLImageElement>('[data-testid="optikpi-image"]')!;
