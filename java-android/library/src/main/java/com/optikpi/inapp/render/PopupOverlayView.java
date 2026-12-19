@@ -494,8 +494,19 @@ public final class PopupOverlayView extends FrameLayout {
     boolean iab = content.size == PopupSize.iab_300x250;
     int width = cardWidth(content.size);
     java.util.List<PopupButton> buttons = iab ? limit(content.buttons, 1) : content.buttons;
-    if (content.usesDisplayedFullBleedBackgroundMedia() && !iab) {
-      buildModalWithMedia(width, buttons);
+    if (com.optikpi.inapp.InAppLog.isDebug()) {
+      com.optikpi.inapp.InAppLog.log(
+          "modal build placement="
+              + content.resolveMediaPlacement()
+              + " legacyStacked="
+              + content.usesLegacyStackedPopup()
+              + " fullBleed="
+              + content.usesDisplayedFullBleedBackgroundMedia()
+              + " hasMedia="
+              + content.hasMedia());
+    }
+    if (content.usesDisplayedFullBleedBackgroundMedia()) {
+      buildModalWithMedia(width, buttons, iab);
       return;
     }
     FrameLayout card = newCard((float) content.theme.radius, 24);
@@ -539,19 +550,22 @@ public final class PopupOverlayView extends FrameLayout {
     addCard(card, params);
   }
 
-  private void buildModalWithMedia(int width, java.util.List<PopupButton> buttons) {
-    boolean mobileFullBleed = !desktop();
+  private void buildModalWithMedia(int width, java.util.List<PopupButton> buttons, boolean iab) {
+    int[] fixedIab = iab ? fitRatio(width, 300.0 / 250.0) : null;
+    boolean mobileFullBleed = !desktop() && !iab;
     Integer fixedHeightDp = mobileFullBleed ? mobileFullBackgroundModalHeightDp() : null;
     FrameLayout card =
-        fixedHeightDp != null
+        fixedHeightDp != null || iab
             ? newTransparentCard((float) content.theme.radius, 24)
             : newCard((float) content.theme.radius, 24);
     PopupContentLevel effectiveLevel =
-        mobileFullBleed
-            ? content.resolveMobileModalContentLevel()
-            : content.size == PopupSize.lg || desktop()
-                ? content.contentLevel
-                : PopupContentLevel.level4;
+        iab
+            ? PopupContentLevel.level4
+            : mobileFullBleed
+                ? content.resolveMobileModalContentLevel()
+                : content.size == PopupSize.lg || desktop()
+                    ? content.contentLevel
+                    : PopupContentLevel.level4;
     int minHeight = Math.min(modalMediaMinHeight(width), maxCardHeight());
 
     MediaBackdropLayout mediaStack = new MediaBackdropLayout(getContext());
@@ -566,6 +580,13 @@ public final class PopupOverlayView extends FrameLayout {
               buttons, MEDIA_TEXT_COLOR, mobileFullBleedModalLevelWeights(effectiveLevel));
       ScrollView scroll = new ScrollView(getContext());
       scroll.setPadding(dp(20), dp(40), dp(20), dp(20));
+      bindFullBleedForegroundScroll(scroll, contentColumn);
+      mediaStack.addView(scroll, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+    } else if (iab) {
+      LinearLayout contentColumn = mediaContentColumn(buttons, MEDIA_TEXT_COLOR, effectiveLevel);
+      ScrollView scroll = new ScrollView(getContext());
+      scroll.setFillViewport(true);
+      scroll.setPadding(dp(16), dp(16), dp(16), dp(16));
       bindFullBleedForegroundScroll(scroll, contentColumn);
       mediaStack.addView(scroll, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
     } else {
@@ -585,9 +606,16 @@ public final class PopupOverlayView extends FrameLayout {
     addScrim();
     addCloseButton(card, true, 0);
     int maxHeight = maxCardHeight();
-    int cardHeight =
-        fixedHeightDp != null ? Math.min(dp(fixedHeightDp), maxHeight) : LayoutParams.WRAP_CONTENT;
-    LayoutParams params = new LayoutParams(width, cardHeight);
+    int cardWidth = iab ? fixedIab[0] : width;
+    int cardHeight;
+    if (iab) {
+      cardHeight = fixedIab[1];
+    } else if (fixedHeightDp != null) {
+      cardHeight = Math.min(dp(fixedHeightDp), maxHeight);
+    } else {
+      cardHeight = LayoutParams.WRAP_CONTENT;
+    }
+    LayoutParams params = new LayoutParams(cardWidth, cardHeight);
     params.gravity = Gravity.CENTER;
     addCard(card, params);
   }

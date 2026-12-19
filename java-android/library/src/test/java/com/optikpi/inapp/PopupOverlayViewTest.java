@@ -401,6 +401,53 @@ public class PopupOverlayViewTest {
   }
 
   @Test
+  public void iabModalFullBackgroundUsesMediaStack() throws Exception {
+    JSONObject json =
+        new JSONObject()
+            .put("version", 1)
+            .put("layout", "modal")
+            .put("size", "iab_300x250")
+            .put("title", "Jackpot")
+            .put("body", "Win today")
+            .put("mediaPlacement", "background")
+            .put("fullscreenBackground", "image")
+            .put(
+                "image",
+                new JSONObject().put("url", "https://cdn.example/hero.png").put("alt", "Hero"))
+            .put(
+                "buttons",
+                new JSONArray()
+                    .put(
+                        new JSONObject()
+                            .put("label", "Play")
+                            .put("style", "primary")
+                            .put("action", new JSONObject().put("type", "dismiss"))))
+            .put(
+                "theme",
+                new JSONObject()
+                    .put("background", "#FFFFFF")
+                    .put("text", "#101828")
+                    .put("primary", "#009E40")
+                    .put("overlayOpacity", 0.5)
+                    .put("radius", 8));
+    PopupContent content = PopupContent.tryParse(json);
+    assertNotNull(content);
+    assertTrue(content.usesDisplayedFullBleedBackgroundMedia());
+
+    PopupOverlayView overlay =
+        new PopupOverlayView(context, content, null, NO_OP);
+    overlay.measure(
+        View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
+        View.MeasureSpec.makeMeasureSpec(2400, View.MeasureSpec.EXACTLY));
+    overlay.layout(0, 0, 1080, 2400);
+
+    assertEquals(1, countViews(overlay, PopupMediaView.class));
+    TextView title = findText(overlay, "Jackpot");
+    assertNotNull(title);
+    assertEquals(0xFFFFFFFF, title.getCurrentTextColor());
+  }
+
+  @Test
   public void fullscreenFullBleedUsesOverlayAndCentersContentLevel2() throws Exception {
     JSONObject json =
         new JSONObject()

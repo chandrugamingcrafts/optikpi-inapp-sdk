@@ -190,7 +190,9 @@ public final class PopupContent {
     switch (layout) {
       case fullscreen:
       case modal:
-        if (layout == PopupLayout.modal && size == PopupSize.iab_300x250) {
+        if (layout == PopupLayout.modal
+            && size == PopupSize.iab_300x250
+            && !usesDisplayedFullBleedBackgroundMedia()) {
           return false;
         }
         if (usesDisplayedFullBleedBackgroundMedia()) {
@@ -301,6 +303,11 @@ public final class PopupContent {
       parsedLevel = PopupContentLevel.level4;
     }
 
+    PopupOverlay overlay = PopupOverlay.tryParse(map.opt("overlay"));
+    PopupFullscreenBackground fullscreenBackground =
+        normalizeFullscreenBackgroundForDelivery(
+            layout, explicitBackground, explicitPlacement, overlay, image, video);
+
     return new PopupContent(
         1,
         layout,
@@ -316,14 +323,38 @@ public final class PopupContent {
         autoDismissSec,
         mergeTags,
         PopupDelivery.tryParse(map.opt("delivery")),
-        explicitBackground,
+        fullscreenBackground,
         explicitPlacement,
-        PopupOverlay.tryParse(map.opt("overlay")),
+        overlay,
         parsedLevel,
         PopupEnums.enumByName(PopupWebLayout.class, map.opt("webLayout")),
         PopupEnums.enumByName(PopupSize.class, map.opt("webSize")),
         webContentLevel,
         PopupWebImage.tryParse(map.opt("webImage")));
+  }
+
+  /**
+   * Matches {@code ensureFullBleedBackgroundUsesMedia} in popup.types.ts: a stale {@code color}
+   * flag must not hide media when placement is full-background.
+   */
+  private static PopupFullscreenBackground normalizeFullscreenBackgroundForDelivery(
+      PopupLayout layout,
+      PopupFullscreenBackground explicit,
+      PopupMediaPlacement placement,
+      PopupOverlay overlay,
+      PopupImage image,
+      PopupVideo video) {
+    if (layout != PopupLayout.modal) {
+      return explicit;
+    }
+    boolean hasMedia = image != null || video != null;
+    if (!hasMedia || explicit != PopupFullscreenBackground.color) {
+      return explicit;
+    }
+    if (placement != PopupMediaPlacement.background && overlay == null) {
+      return explicit;
+    }
+    return null;
   }
 
   static boolean isExactlyOne(Object value) {
@@ -349,7 +380,10 @@ public final class PopupContent {
     }
     switch (layout) {
       case modal:
-        return size != PopupSize.iab_300x250;
+        if (size == PopupSize.iab_300x250) {
+          return usesDisplayedFullBleedBackgroundMedia();
+        }
+        return true;
       case bottomSheet:
         return size != PopupSize.sm;
       case toast:

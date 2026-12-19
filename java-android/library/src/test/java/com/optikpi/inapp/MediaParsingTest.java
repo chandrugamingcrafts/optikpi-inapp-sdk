@@ -93,6 +93,40 @@ public class MediaParsingTest {
                 }
                 """));
     assertTrue(fullBleed.usesDisplayedFullBleedBackgroundMedia());
+
+    PopupContent iabBackground =
+        PopupContent.tryParse(
+            new JSONObject(
+                """
+                {
+                  "layout": "modal",
+                  "size": "iab_300x250",
+                  "mediaPlacement": "background",
+                  "fullscreenBackground": "color",
+                  "image": { "url": "https://cdn.example/a.png" }
+                }
+                """));
+    assertNull(iabBackground.fullscreenBackground);
+    assertTrue(iabBackground.usesDisplayedFullBleedBackgroundMedia());
+    assertTrue(iabBackground.drawsImage());
+    assertFalse(iabBackground.rendersVideoMedia());
+
+    PopupContent staleColorFlag =
+        PopupContent.tryParse(
+            new JSONObject(
+                """
+                {
+                  "layout": "modal",
+                  "size": "md",
+                  "mediaPlacement": "background",
+                  "fullscreenBackground": "color",
+                  "image": { "url": "https://cdn.example/a.png" },
+                  "overlay": { "mode": "solid", "color": "#000000" }
+                }
+                """));
+    assertNotNull(staleColorFlag);
+    assertNull(staleColorFlag.fullscreenBackground);
+    assertTrue(staleColorFlag.usesDisplayedFullBleedBackgroundMedia());
   }
 
   @Test
