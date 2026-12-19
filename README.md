@@ -22,7 +22,7 @@ same everywhere.
 |---|---|
 | [`API.md`](API.md) | The pull API contract: fetch `GET {baseUrl}/v1/inapp/popups`, events `POST {baseUrl}/ingest/popup`, Bearer auth. One copy for every SDK. |
 | [`contract/popup-content.schema.json`](contract/popup-content.schema.json) | JSON Schema of `PopupContent`, the content of one pop-up. |
-| [`contract/fixtures/`](contract/fixtures/) | Shared test data: one sample per layout (`layouts/`), and the malformed content and responses every SDK must read the same way (`content-cases.json`, `fetch-response-cases.json`). Each SDK's tests run them. |
+| [`contract/fixtures/`](contract/fixtures/) | Shared test data: one sample per layout (`layouts/`), content parsing cases every SDK runs (`content-cases.json`, `fetch-response-cases.json`), plus Java-only popup 2.0 media cases (`content-cases-popup2-media.json`) until Flutter serializes those fields. |
 | [`flutter/`](flutter/) | The Flutter package. |
 | [`java-android/`](java-android/) | The Java Android library (`com.optikpi.inapp`). |
 

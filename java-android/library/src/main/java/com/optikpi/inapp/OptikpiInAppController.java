@@ -82,6 +82,11 @@ public final class OptikpiInAppController {
   private volatile boolean shownThisVisit;
   private boolean picking;
   private boolean pickAgain;
+  /** While true, picks must not publish; a forced fetch is updating the waiting list. */
+  private volatile boolean refreshInFlight;
+  /** Bumped on forced refresh so stale {@code publish} runnables on the main queue are dropped. */
+  private volatile int pickEpoch;
+  private volatile boolean pendingForceFetch;
 
   public interface CurrentListener {
     void onChanged(ActivePopup active);
@@ -486,9 +491,13 @@ public final class OptikpiInAppController {
   public void refreshPopups() {
     runOnMain(
         () -> {
-          if (session != null && inForeground) {
-            fetchMoment(true);
+          if (session == null || !inForeground) {
+            return;
           }
+          pickEpoch++;
+          refreshInFlight = true;
+          pickAgain = true;
+          fetchMoment(true);
         });
   }
 
@@ -505,7 +514,16 @@ public final class OptikpiInAppController {
   }
 
   private void maybeFetch(Session s, boolean force) {
-    if (session != s || s.fetching || !inForeground) {
+    if (session != s || !inForeground) {
+      if (force) {
+        refreshInFlight = false;
+      }
+      return;
+    }
+    if (s.fetching) {
+      if (force) {
+        pendingForceFetch = true;
+      }
       return;
     }
     if (!force && !s.throttle.canFetch(SystemClock.elapsedRealtime())) {
@@ -513,6 +531,9 @@ public final class OptikpiInAppController {
     }
     PopupRequestContext context = s.activeContext();
     if (context == null) {
+      if (force) {
+        refreshInFlight = false;
+      }
       return;
     }
     s.fetching = true;
@@ -541,6 +562,15 @@ public final class OptikpiInAppController {
       InAppLog.log("fetch failed: " + e);
     } finally {
       s.fetching = false;
+      if (force) {
+        refreshInFlight = false;
+      }
+      if (pendingForceFetch && session == s && inForeground) {
+        pendingForceFetch = false;
+        refreshInFlight = true;
+        pickAgain = true;
+        fetchMoment(true);
+      }
     }
     if (tokenChanged && session == s) {
       fetchMoment();
@@ -592,6 +622,10 @@ public final class OptikpiInAppController {
   }
 
   private void maybeShow(Session s) {
+    if (refreshInFlight) {
+      pickAgain = true;
+      return;
+    }
     if (picking) {
       pickAgain = true;
       return;
@@ -643,7 +677,9 @@ public final class OptikpiInAppController {
       return;
     }
     if (visitSnapshot != visit || pickAgain) {
-      maybeShow(s);
+      if (!refreshInFlight) {
+        maybeShow(s);
+      }
       return;
     }
     if (next == null || shownThisVisit || current != null || !inForeground) {
@@ -651,13 +687,19 @@ public final class OptikpiInAppController {
     }
     InAppPopup picked = next;
     int pickedVisit = visitSnapshot;
+    int publishEpoch = pickEpoch;
     // The pick ran on the worker thread. A logout or a screen change can land on the main thread
     // between that check and this post, so decide again where the state changes, in one go.
-    main.post(() -> publish(s, picked, pickedVisit));
+    main.post(() -> publish(s, picked, pickedVisit, publishEpoch));
   }
 
   /** Main thread. Shows [picked] only if the world is still the one it was picked for. */
-  private void publish(Session s, InAppPopup picked, int pickedVisit) {
+  private void publish(Session s, InAppPopup picked, int pickedVisit, int publishEpoch) {
+    if (publishEpoch != pickEpoch) {
+      InAppLog.log("drop " + picked.id + ": a forced refresh superseded this pick");
+      showMoment();
+      return;
+    }
     if (session != s
         || visit != pickedVisit
         || shownThisVisit

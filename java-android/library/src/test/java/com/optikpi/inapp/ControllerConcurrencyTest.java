@@ -471,11 +471,14 @@ public class ControllerConcurrencyTest {
     visitField.setAccessible(true);
     Object session = sessionField.get(controller);
     int visit = visitField.getInt(controller);
+    Field pickEpochField = OptikpiInAppController.class.getDeclaredField("pickEpoch");
+    pickEpochField.setAccessible(true);
+    int pickEpoch = pickEpochField.getInt(controller);
     java.lang.reflect.Method publish =
         OptikpiInAppController.class.getDeclaredMethod(
-            "publish", session.getClass(), InAppPopup.class, int.class);
+            "publish", session.getClass(), InAppPopup.class, int.class, int.class);
     publish.setAccessible(true);
-    publish.invoke(controller, session, expired, visit);
+    publish.invoke(controller, session, expired, visit, pickEpoch);
     shadowOf(Looper.getMainLooper()).idle();
 
     assertNull("an expired popup must not reach the screen", controller.getCurrent());

@@ -28,7 +28,12 @@ import org.robolectric.RobolectricTestRunner;
 public class ParsingTest {
   @Test
   public void contentCases() throws Exception {
-    JSONObject fixture = ContractFixtures.readObject("content-cases.json");
+    runContentCases("content-cases.json");
+    runContentCases("content-cases-popup2-media.json");
+  }
+
+  private static void runContentCases(String fixtureName) throws Exception {
+    JSONObject fixture = ContractFixtures.readObject(fixtureName);
     JSONObject base = fixture.getJSONObject("base");
     JSONArray cases = fixture.getJSONArray("cases");
     for (int i = 0; i < cases.length(); i++) {
