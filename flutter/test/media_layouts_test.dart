@@ -65,6 +65,52 @@ Future<List<String>> _pumpPopup(
 }
 
 void main() {
+  testWidgets('bundled modal.json keeps card-band media (legacy stacked placement)', (tester) async {
+    final json = readFixture('layouts/modal.json') as Map<String, dynamic>;
+    final content = PopupContent.tryParse(json)!;
+    expect(content.usesLegacyStackedPopup(), isTrue);
+    await _pumpPopup(tester, content);
+    expect(find.byKey(PopupKeys.legacyModal), findsOneWidget);
+    expect(find.byKey(PopupKeys.modalCoverMedia), findsNothing);
+  });
+
+  testWidgets('bundled fullscreen.json uses legacy 52% media split', (tester) async {
+    final json = readFixture('layouts/fullscreen.json') as Map<String, dynamic>;
+    final content = PopupContent.tryParse(json)!;
+    expect(content.usesLegacyStackedPopup(), isTrue);
+    await _pumpPopup(tester, content);
+    expect(find.byKey(PopupKeys.legacyFullscreen), findsOneWidget);
+    expect(find.byKey(PopupKeys.mediaOverlay), findsNothing);
+  });
+
+  testWidgets('large full-background modal maps content level 4 to bottom placement', (
+    tester,
+  ) async {
+    final content =
+        PopupContent.tryParse({
+          'version': 1,
+          'layout': 'modal',
+          'size': 'lg',
+          'mediaPlacement': 'background',
+          'fullscreenBackground': 'image',
+          'image': {'url': 'gradient:#101828,#7F56D9'},
+          'title': 'Headline',
+          'contentLevel': 4,
+          'buttons': [
+            {
+              'label': 'Go',
+              'style': 'primary',
+              'action': {'type': 'dismiss'},
+            },
+          ],
+        })!;
+    await _pumpPopup(tester, content);
+    expect(content.resolveMobileModalContentLevel(), PopupContentLevel.level3);
+    final titleY = tester.getTopLeft(find.text('Headline')).dy;
+    final cardBox = tester.getSize(find.byKey(PopupKeys.card));
+    expect(titleY, greaterThan(cardBox.height * 0.45));
+  });
+
   testWidgets('fullscreen + animated GIF renders full-bleed media, overlay and light secondary '
       'button while ignoring web fields', (tester) async {
     final json = readFixture('layouts/fullscreen-gif.json') as Map<String, dynamic>;
@@ -144,12 +190,14 @@ void main() {
   ) async {
     for (final layout in [PopupLayout.fullscreen, PopupLayout.modal]) {
       final yByLevel = <PopupContentLevel, double>{};
+      const viewport = Size(390, 844);
       for (final level in PopupContentLevel.values) {
         final content =
             PopupContent.tryParse({
               'version': 1,
               'layout': layout.name,
               'size': 'lg',
+              'mediaPlacement': 'background',
               'image': {'url': 'gradient:#101828,#7F56D9'},
               'title': 'Positioned headline',
               'body': 'Short body copy.',
@@ -163,7 +211,7 @@ void main() {
               'fullscreenBackground': 'image',
               'contentLevel': level.value,
             })!;
-        await _pumpPopup(tester, content);
+        await _pumpPopup(tester, content, size: viewport);
         yByLevel[level] = tester.getTopLeft(find.text('Positioned headline')).dy;
       }
       expect(
@@ -176,11 +224,19 @@ void main() {
         lessThan(yByLevel[PopupContentLevel.level3]!),
         reason: '${layout.name} level 2 < 3',
       );
-      expect(
-        yByLevel[PopupContentLevel.level3]!,
-        lessThan(yByLevel[PopupContentLevel.level4]!),
-        reason: '${layout.name} level 3 < 4',
-      );
+      if (layout == PopupLayout.fullscreen) {
+        expect(
+          yByLevel[PopupContentLevel.level3]!,
+          lessThan(yByLevel[PopupContentLevel.level4]!),
+          reason: '${layout.name} level 3 < 4',
+        );
+      } else {
+        expect(
+          yByLevel[PopupContentLevel.level4]!,
+          closeTo(yByLevel[PopupContentLevel.level3]!, 1),
+          reason: '${layout.name} large mobile modal maps level 4 to bottom (3)',
+        );
+      }
     }
   });
 
@@ -649,6 +705,7 @@ void main() {
           'version': 1,
           'layout': 'modal',
           'size': 'md',
+          'mediaPlacement': 'background',
           'image': {'url': 'gradient:#FFFFFF,#FFFFFF'},
           'title': 'White image modal',
           'theme': {

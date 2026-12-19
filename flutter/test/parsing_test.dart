@@ -181,6 +181,27 @@ void main() {
       expect(invalid.overlay, isNull);
     });
 
+    test('mediaPlacement defaults preserve legacy card-band creatives', () {
+      final legacyModal =
+          PopupContent.tryParse({
+            'layout': 'modal',
+            'image': {'url': 'https://cdn.example/a.png'},
+          })!;
+      expect(legacyModal.mediaPlacement, isNull);
+      expect(legacyModal.resolveMediaPlacement(), PopupMediaPlacement.modal);
+      expect(legacyModal.usesLegacyStackedPopup(), isTrue);
+      expect(legacyModal.usesDisplayedFullBleedBackgroundMedia(), isFalse);
+
+      final fullBleed =
+          PopupContent.tryParse({
+            'layout': 'modal',
+            'mediaPlacement': 'background',
+            'image': {'url': 'https://cdn.example/a.png'},
+            'overlay': {'mode': 'solid', 'color': '#000000'},
+          })!;
+      expect(fullBleed.usesDisplayedFullBleedBackgroundMedia(), isTrue);
+    });
+
     test('contentLevel and fullscreenBackground defaults and fallbacks', () {
       expect(
         PopupContent.tryParse({'layout': 'fullscreen', 'contentLevel': 2})!.contentLevel,

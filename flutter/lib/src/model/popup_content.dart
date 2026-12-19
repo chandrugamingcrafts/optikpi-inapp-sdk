@@ -23,6 +23,8 @@ enum PopupClosePosition { topRight, topLeft }
 
 enum PopupFullscreenBackground { image, color }
 
+enum PopupMediaPlacement { modal, background }
+
 enum PopupOverlayMode { solid, gradient }
 
 enum PopupContentLevel {
@@ -585,6 +587,7 @@ class PopupContent {
     this.mergeTags,
     this.delivery,
     this.fullscreenBackground,
+    this.mediaPlacement,
     this.overlay,
     this.contentLevel = PopupContentLevel.level4,
     this.webLayout,
@@ -618,6 +621,9 @@ class PopupContent {
 
   /// Explicit background mode when provided. Use [effectiveFullscreenBackground] when rendering.
   final PopupFullscreenBackground? fullscreenBackground;
+
+  /// Whether image/video fills the popup or stays in the card band (`modal`). Omitted on older rows.
+  final PopupMediaPlacement? mediaPlacement;
   final PopupOverlay? overlay;
   final PopupContentLevel contentLevel;
 
@@ -637,9 +643,60 @@ class PopupContent {
       fullscreenBackground ??
       (hasMedia ? PopupFullscreenBackground.image : PopupFullscreenBackground.color);
 
-  /// True when a fullscreen or modal pop-up should draw its full-bleed media background.
-  bool get hasMediaBackground =>
-      effectiveFullscreenBackground == PopupFullscreenBackground.image && hasMedia;
+  /// Port of `resolveMediaPlacement` in popup.types.ts.
+  PopupMediaPlacement resolveMediaPlacement() {
+    if (mediaPlacement == PopupMediaPlacement.background) {
+      return PopupMediaPlacement.background;
+    }
+    if (mediaPlacement == PopupMediaPlacement.modal) {
+      return PopupMediaPlacement.modal;
+    }
+    if ((layout == PopupLayout.fullscreen || layout == PopupLayout.modal) &&
+        fullscreenBackground == null &&
+        overlay == null) {
+      return PopupMediaPlacement.modal;
+    }
+    return PopupMediaPlacement.background;
+  }
+
+  /// Card-band media for modal/fullscreen (original layout before full-bleed backgrounds).
+  bool usesLegacyStackedPopup() =>
+      (layout == PopupLayout.fullscreen || layout == PopupLayout.modal) &&
+      resolveMediaPlacement() == PopupMediaPlacement.modal;
+
+  /// True when native mobile should paint full-bleed media (`usesDisplayedFullBleedBackgroundMedia`).
+  bool usesDisplayedFullBleedBackgroundMedia() {
+    if (usesLegacyStackedPopup()) return false;
+    if (resolveMediaPlacement() != PopupMediaPlacement.background) return false;
+    if (!hasMedia) return false;
+    if (fullscreenBackground == PopupFullscreenBackground.color) return false;
+    if (layout == PopupLayout.fullscreen) {
+      return effectiveFullscreenBackground == PopupFullscreenBackground.image;
+    }
+    return true;
+  }
+
+  /// Same as [usesDisplayedFullBleedBackgroundMedia]; kept for tests written before placement landed.
+  bool get hasMediaBackground => usesDisplayedFullBleedBackgroundMedia();
+
+  /// Large mobile modal: levels 1–3 only; fullscreen bottom (4) maps to modal bottom (3).
+  static int normalizeMobileModalContentLevelValue(int? raw) {
+    final level = raw ?? 2;
+    if (level == 1 || level == 2) return level;
+    if (level == 3 || level == 4) return 3;
+    return 2;
+  }
+
+  /// Modal content level for mobile full-bleed modals (matches `resolveMobileModalContentLevel`).
+  PopupContentLevel resolveMobileModalContentLevel() {
+    if (size == PopupSize.lg) {
+      final normalized = normalizeMobileModalContentLevelValue(contentLevel.value);
+      return PopupContentLevel.values.firstWhere((level) => level.value == normalized);
+    }
+    final value = contentLevel.value;
+    if (value >= 1 && value <= 4) return contentLevel;
+    return PopupContentLevel.level4;
+  }
 
   /// Poster image for [video]: explicit `video.posterUrl`, else `image.url` (skipping `gradient:`).
   String? get effectiveVideoPosterUrl {
@@ -675,11 +732,7 @@ class PopupContent {
       PopupFullscreenBackground.values,
       map['fullscreenBackground'],
     );
-    final resolvedBackground =
-        explicitBackground ??
-        (image != null || video != null
-            ? PopupFullscreenBackground.image
-            : PopupFullscreenBackground.color);
+    final explicitPlacement = _enumByName(PopupMediaPlacement.values, map['mediaPlacement']);
     final webContentLevelRaw = map['webContentLevel'];
     final webContentLevel =
         webContentLevelRaw is int && (webContentLevelRaw == 1 || webContentLevelRaw == 2)
@@ -711,7 +764,8 @@ class PopupContent {
                   : null),
       mergeTags: mergeTags is List ? mergeTags.whereType<String>().toList(growable: false) : null,
       delivery: PopupDelivery.tryParse(map['delivery']),
-      fullscreenBackground: resolvedBackground,
+      fullscreenBackground: explicitBackground,
+      mediaPlacement: explicitPlacement,
       overlay: PopupOverlay.tryParse(map['overlay']),
       contentLevel: PopupContentLevel.tryParse(map['contentLevel']) ?? PopupContentLevel.level4,
       webLayout: _enumByName(PopupWebLayout.values, map['webLayout']),
@@ -736,7 +790,8 @@ class PopupContent {
     if (autoDismissSec != null) 'autoDismissSec': autoDismissSec,
     if (mergeTags != null) 'mergeTags': mergeTags,
     if (delivery != null) 'delivery': delivery!.toJson(),
-    'fullscreenBackground': effectiveFullscreenBackground.name,
+    if (fullscreenBackground != null) 'fullscreenBackground': fullscreenBackground!.name,
+    if (mediaPlacement != null) 'mediaPlacement': mediaPlacement!.name,
     if (overlay != null) 'overlay': overlay!.toJson(),
     'contentLevel': contentLevel.value,
     if (webLayout != null) 'webLayout': webLayout!.name,

@@ -3,6 +3,7 @@
 ## 0.4.0
 
 Full-bleed media backgrounds, looping muted MP4 video, overlays, and vertical content levels for full-screen and modal pop-ups.
+- Aligns with the Library editor preview (`PopupRenderer.tsx`): `mediaPlacement` (`background` vs card-band `modal`), legacy stacked modal/fullscreen for older creatives, mobile large-modal content-level clamping (4→bottom), and fixed-height full-background modals.
 - Added `PopupVideo`, `PopupOverlay`, `PopupFullscreenBackground`, `PopupContentLevel`, and lossless parse-only models for web-only fields (`webLayout`, `webSize`, `webContentLevel`, `webImage`, `buttons[].webAction`, `image.webTapAction`).
 - Added `PopupMediaView`, `PopupVideoPlayer` (backed by `video_player`, muted, looping, autoplaying, with automatic fallback to the still image on error), and `PopupOverlayLayer` (solid or linear gradient from structured fields).
 - Replaced the split full-screen layout with a full-bleed media/overlay layout positioned by `contentLevel`, and updated media-backed modals to sit over full-bleed media + overlay with light secondary button contrast.

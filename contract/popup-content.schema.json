@@ -93,6 +93,10 @@
       "enum": ["image", "color"],
       "description": "Whether a fullscreen or media-backed modal background uses media (`image` / `video`) or solid `theme.background`. Defaults to `image` when `image.url` or `video.url` is set, else `color`."
     },
+    "mediaPlacement": {
+      "enum": ["background", "modal"],
+      "description": "Whether attached image/video fills the popup (`background`) or stays in the card band above copy (`modal`). When omitted on modal/fullscreen, rows with no `fullscreenBackground` or `overlay` keep the original card placement; newer full-bleed creatives set `background` or persist overlay/background fields."
+    },
     "overlay": { "$ref": "#/$defs/overlay" },
     "contentLevel": {
       "enum": [1, 2, 3, 4],

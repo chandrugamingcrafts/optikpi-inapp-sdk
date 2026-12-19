@@ -25,6 +25,9 @@ abstract final class PopupKeys {
   static const card = ValueKey('optikpi_inapp.card');
   static const overlay = ValueKey('optikpi_inapp.overlay');
   static const mediaOverlay = ValueKey('optikpi_inapp.mediaOverlay');
+  static const legacyFullscreen = ValueKey('optikpi_inapp.legacyFullscreen');
+  static const legacyModal = ValueKey('optikpi_inapp.legacyModal');
+  static const modalCoverMedia = ValueKey('optikpi_inapp.modalCoverMedia');
   static const close = ValueKey('optikpi_inapp.close');
   static const image = ValueKey('optikpi_inapp.image');
   static const video = ValueKey('optikpi_inapp.video');
@@ -127,6 +130,35 @@ class _Layout {
     PopupContentLevel.level2 => (top: 1, bottom: 2),
     PopupContentLevel.level3 => (top: 2, bottom: 1),
     PopupContentLevel.level4 => (top: 1, bottom: 0),
+  };
+
+  /// `modalImageBandClass` heights from PopupRenderer.tsx (Tailwind units → logical px).
+  double _modalImageBandHeight(PopupSize size) {
+    if (desktop) {
+      return switch (size) {
+        PopupSize.lg => 176,
+        PopupSize.md => 160,
+        _ => 112,
+      };
+    }
+    return size == PopupSize.sm ? 96 : 144;
+  }
+
+  /// Fixed card height for mobile full-background modals (`mobileModalFullBackgroundHeight`).
+  double? _mobileFullBackgroundModalHeight(PopupSize size) {
+    if (desktop) return null;
+    return switch (size) {
+      PopupSize.lg => 416,
+      PopupSize.md => 352,
+      PopupSize.sm => 288,
+      _ => null,
+    };
+  }
+
+  MainAxisAlignment _mobileModalContentAlignment(PopupContentLevel level) => switch (level) {
+    PopupContentLevel.level2 => MainAxisAlignment.center,
+    PopupContentLevel.level3 || PopupContentLevel.level4 => MainAxisAlignment.end,
+    _ => MainAxisAlignment.start,
   };
 
   Widget _overlay() => Positioned.fill(
@@ -299,13 +331,17 @@ class _Layout {
     );
   }
 
-  BoxDecoration _card({BorderRadius? radius, List<BoxShadow>? shadow, BoxBorder? border}) =>
-      BoxDecoration(
-        color: theme.background,
-        borderRadius: radius,
-        boxShadow: shadow,
-        border: border,
-      );
+  BoxDecoration _card({
+    BorderRadius? radius,
+    List<BoxShadow>? shadow,
+    BoxBorder? border,
+    Color? background,
+  }) => BoxDecoration(
+    color: background ?? theme.background,
+    borderRadius: radius,
+    boxShadow: shadow,
+    border: border,
+  );
 
   /// A modal-style card's width (`MODAL_WIDTH`).
   double _cardWidth(PopupSize size) {
@@ -337,8 +373,51 @@ class _Layout {
     );
   }
 
+  Widget _legacyFullscreen() {
+    final hasMedia = content.hasMedia;
+    return Stack(
+      key: PopupKeys.legacyFullscreen,
+      children: [
+        ColoredBox(
+          color: theme.background,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (hasMedia)
+                SizedBox(
+                  height: screen.height * 0.52,
+                  child: PopupMediaView(
+                    video: content.video,
+                    image: content.image,
+                    images: view.images,
+                    placeholder: theme.text,
+                    videoBuilder: view.videoBuilder,
+                    videoKey: PopupKeys.video,
+                  ),
+                ),
+              Expanded(
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(24, 24, 24, 24 + insets.bottom),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [_textBlock(), _buttons(content.buttons)],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        _closeButton(dark: true, top: insets.top),
+      ],
+    );
+  }
+
   Widget _fullscreen() {
-    final hasMedia = content.hasMediaBackground;
+    if (content.usesLegacyStackedPopup()) {
+      return _legacyFullscreen();
+    }
+    final hasMedia = content.usesDisplayedFullBleedBackgroundMedia();
     final foreground = hasMedia ? _white : theme.text;
     final overlayConfig = content.overlay ?? (hasMedia ? _defaultMediaOverlay : null);
     final weights = _levelWeights(content.contentLevel);
@@ -705,16 +784,83 @@ class _Layout {
     );
   }
 
+  Widget _legacyModalCardBody({
+    required double width,
+    required List<PopupButton> buttons,
+    required bool iab,
+  }) {
+    if (iab) {
+      return Stack(
+        key: PopupKeys.legacyModal,
+        children: [
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(child: SingleChildScrollView(child: _textBlock())),
+                _buttons(buttons),
+              ],
+            ),
+          ),
+          _closeButton(dark: theme.isDarkBackground || content.image != null),
+        ],
+      );
+    }
+    final bandHeight = _modalImageBandHeight(content.size);
+    final hasBandMedia = content.hasMedia;
+    return Stack(
+      key: PopupKeys.legacyModal,
+      children: [
+        SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (hasBandMedia)
+                SizedBox(
+                  height: bandHeight,
+                  width: width,
+                  child: PopupMediaView(
+                    video: content.video,
+                    image: content.image,
+                    images: view.images,
+                    placeholder: theme.text,
+                    videoBuilder: view.videoBuilder,
+                    videoKey: PopupKeys.video,
+                  ),
+                ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 20, 20, 20),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [_textBlock(), _buttons(buttons)],
+                ),
+              ),
+            ],
+          ),
+        ),
+        _closeButton(dark: theme.isDarkBackground || content.image != null),
+      ],
+    );
+  }
+
   Widget _modal() {
     final iab = content.size == PopupSize.iab_300x250;
     final width = _cardWidth(content.size);
     final buttons = iab ? content.buttons.take(1).toList() : content.buttons;
-    final showModalMedia = content.hasMediaBackground;
+    final legacyStacked = content.usesLegacyStackedPopup();
+    final showModalMedia = content.usesDisplayedFullBleedBackgroundMedia();
     final maxHeight = (screen.height - insets.vertical) * 0.9;
     final fixed = iab ? _fitRatio(width, 300 / 250) : null;
+    final mobileFixedHeight =
+        showModalMedia && !desktop && !iab ? _mobileFullBackgroundModalHeight(content.size) : null;
 
     final Widget cardBody;
-    if (showModalMedia) {
+    if (legacyStacked) {
+      cardBody = _legacyModalCardBody(width: width, buttons: buttons, iab: iab);
+    } else if (showModalMedia) {
       final foreground = _white;
       // On mobile, scale minHeight proportionally to card width so the media aspect ratio matches
       // the Next.js preview across all phone screen widths (sm 1:1, md 4:5, lg 3:4).
@@ -726,7 +872,13 @@ class _Layout {
       };
       final clampedMinHeight = math.min(minHeight, maxHeight);
       final supportsContentLevel = content.size == PopupSize.lg || desktop;
-      final effectiveLevel = supportsContentLevel ? content.contentLevel : PopupContentLevel.level4;
+      final effectiveLevel =
+          showModalMedia && !desktop && !iab
+              ? content.resolveMobileModalContentLevel()
+              : supportsContentLevel
+              ? content.contentLevel
+              : PopupContentLevel.level4;
+      final useMobileAlignment = showModalMedia && !desktop && !iab;
       final weights = iab ? (top: 1, bottom: 0) : _levelWeights(effectiveLevel);
 
       final overlayConfig = content.overlay ?? _defaultMediaOverlay;
@@ -735,6 +887,7 @@ class _Layout {
         children: [
           Positioned.fill(
             child: PopupMediaView(
+              key: PopupKeys.modalCoverMedia,
               video: content.video,
               image: content.image,
               images: view.images,
@@ -752,33 +905,63 @@ class _Layout {
           ),
           DefaultTextStyle.merge(
             style: TextStyle(color: foreground),
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                final effectiveMin = math.min(clampedMinHeight, constraints.maxHeight);
-                return SingleChildScrollView(
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(minHeight: effectiveMin),
-                    child: IntrinsicHeight(
-                      child: Padding(
-                        padding:
-                            iab
-                                ? const EdgeInsets.fromLTRB(16, 40, 16, 16)
-                                : const EdgeInsets.fromLTRB(20, 40, 20, 20),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            if (weights.top > 0) Spacer(flex: weights.top),
-                            _textBlock(foregroundColor: foreground),
-                            _buttons(buttons, foregroundColor: foreground),
-                            if (weights.bottom > 0) Spacer(flex: weights.bottom),
-                          ],
-                        ),
+            child:
+                useMobileAlignment
+                    ? Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 40, 20, 20),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              mainAxisAlignment: _mobileModalContentAlignment(effectiveLevel),
+                              children: [
+                                Flexible(
+                                  child: SingleChildScrollView(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        _textBlock(foregroundColor: foreground),
+                                        _buttons(buttons, foregroundColor: foreground),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
                       ),
+                    )
+                    : LayoutBuilder(
+                      builder: (context, constraints) {
+                        final effectiveMin = math.min(clampedMinHeight, constraints.maxHeight);
+                        return SingleChildScrollView(
+                          child: ConstrainedBox(
+                            constraints: BoxConstraints(minHeight: effectiveMin),
+                            child: IntrinsicHeight(
+                              child: Padding(
+                                padding:
+                                    iab
+                                        ? const EdgeInsets.fromLTRB(16, 40, 16, 16)
+                                        : const EdgeInsets.fromLTRB(20, 40, 20, 20),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                                  children: [
+                                    if (weights.top > 0) Spacer(flex: weights.top),
+                                    _textBlock(foregroundColor: foreground),
+                                    _buttons(buttons, foregroundColor: foreground),
+                                    if (weights.bottom > 0) Spacer(flex: weights.bottom),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        );
+                      },
                     ),
-                  ),
-                );
-              },
-            ),
           ),
         ],
       );
@@ -834,11 +1017,14 @@ class _Layout {
           child: Container(
             key: PopupKeys.card,
             width: fixed?.width ?? width,
-            height: fixed?.height,
+            height:
+                fixed?.height ??
+                (mobileFixedHeight != null ? math.min(mobileFixedHeight, maxHeight) : null),
             constraints: BoxConstraints(maxHeight: maxHeight),
             clipBehavior: Clip.antiAlias,
             decoration: _card(
               radius: BorderRadius.circular(theme.radius),
+              background: showModalMedia ? Colors.transparent : null,
               shadow: const [
                 BoxShadow(
                   color: Color(0x40000000),
