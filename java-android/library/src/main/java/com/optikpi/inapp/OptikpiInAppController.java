@@ -514,10 +514,9 @@ public final class OptikpiInAppController {
   }
 
   private void maybeFetch(Session s, boolean force) {
+    final int refreshEpochAtRequest = force ? pickEpoch : -1;
     if (session != s || !inForeground) {
-      if (force) {
-        refreshInFlight = false;
-      }
+      completeForcedRefreshIfCurrent(refreshEpochAtRequest, false, false);
       return;
     }
     if (s.fetching) {
@@ -531,12 +530,13 @@ public final class OptikpiInAppController {
     }
     PopupRequestContext context = s.activeContext();
     if (context == null) {
-      if (force) {
-        refreshInFlight = false;
-      }
+      completeForcedRefreshIfCurrent(refreshEpochAtRequest, false, false);
       return;
     }
     s.fetching = true;
+    final int startedRefreshEpoch = force ? pickEpoch : -1;
+    boolean fetchSucceeded = false;
+    boolean authFailure = false;
     boolean tokenChanged = false;
     try {
       PopupFetchResult result = s.source.fetch(context);
@@ -552,28 +552,50 @@ public final class OptikpiInAppController {
               + s.throttle.getInterval().getSeconds()
               + " s");
       flush(s);
+      fetchSucceeded = true;
       main.post(this::showMoment);
     } catch (PopupHttpException e) {
       InAppLog.log("fetch failed: " + e);
-      if (e.isAuthFailure()) {
+      authFailure = e.isAuthFailure();
+      if (authFailure) {
         tokenChanged = !pauseIfCurrent(s, context);
       }
     } catch (Exception e) {
       InAppLog.log("fetch failed: " + e);
     } finally {
       s.fetching = false;
-      if (force) {
-        refreshInFlight = false;
-      }
+      boolean chaining = false;
       if (pendingForceFetch && session == s && inForeground) {
         pendingForceFetch = false;
         refreshInFlight = true;
         pickAgain = true;
         fetchMoment(true);
+        chaining = true;
+      }
+      if (force && startedRefreshEpoch >= 0 && !chaining) {
+        completeForcedRefreshIfCurrent(startedRefreshEpoch, fetchSucceeded, authFailure);
       }
     }
     if (tokenChanged && session == s) {
       fetchMoment();
+    }
+  }
+
+  /**
+   * Ends a forced refresh started at {@code startedRefreshEpoch}. Only the latest refresh generation
+   * (tracked via {@link #pickEpoch}) may clear {@link #refreshInFlight}.
+   */
+  private void completeForcedRefreshIfCurrent(
+      int startedRefreshEpoch, boolean fetchSucceeded, boolean authFailure) {
+    if (startedRefreshEpoch < 0 || startedRefreshEpoch != pickEpoch) {
+      return;
+    }
+    if (pendingForceFetch) {
+      return;
+    }
+    refreshInFlight = false;
+    if (!fetchSucceeded && !authFailure) {
+      main.post(this::showMoment);
     }
   }
 
