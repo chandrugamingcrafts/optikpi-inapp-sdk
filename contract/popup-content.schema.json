@@ -111,8 +111,8 @@
       "description": "Web SDK only: modal size configured separately from native mobile SDKs. Mobile SDKs parse and ignore for rendering."
     },
     "webContentLevel": {
-      "enum": [1, 2],
-      "description": "Web SDK only: modal content placement (1 = top, 2 = bottom). Mobile SDKs parse and ignore for rendering."
+      "enum": [1, 2, 3],
+      "description": "Web SDK only: modal content placement (1 = top, 2 = center, 3 = bottom). Mobile SDKs parse and ignore for rendering."
     },
     "webImage": {
       "type": "object",

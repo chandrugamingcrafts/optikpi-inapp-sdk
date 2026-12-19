@@ -426,10 +426,15 @@ export function parsePopupContent(input: unknown): PopupContent | null {
     }
   }
 
+  const webLayout: 'modal' | 'imageOnly' | undefined =
+    json.webLayout === 'modal' || json.webLayout === 'imageOnly' ? json.webLayout : undefined;
+
   const image = parseImage(json.image);
   const video = parseVideo(json.video);
-  const title = spec.hasText ? asString(json.title) : undefined;
-  const body = spec.hasText ? asString(json.body) : undefined;
+  const preservesTextForWebModal =
+    spec.hasText || resolveWebLayout({ layout, webLayout }) === 'modal';
+  const title = preservesTextForWebModal ? asString(json.title) : undefined;
+  const body = preservesTextForWebModal ? asString(json.body) : undefined;
   const close = parseClose(json.close);
   const theme = parseTheme(json.theme);
   const mergeTags = Array.isArray(json.mergeTags)
@@ -457,9 +462,6 @@ export function parsePopupContent(input: unknown): PopupContent | null {
     rawContentLevel === 4
       ? rawContentLevel
       : undefined;
-
-  const webLayout: 'modal' | 'imageOnly' | undefined =
-    json.webLayout === 'modal' || json.webLayout === 'imageOnly' ? json.webLayout : undefined;
 
   const rawWebSize = asString(json.webSize);
   const webSize: PopupSize | undefined =
@@ -708,11 +710,18 @@ export function resolveWebImageTapAction(
 export type PopupPreviewChannel = 'mobile' | 'web';
 
 /** Resolves the effective full-screen background type, defaulting to image when media is set. */
-export function resolveFullscreenBackground(content: PopupContent): PopupFullscreenBackground {
-  return (
-    content.fullscreenBackground ??
-    (content.image?.url || content.video?.url ? 'image' : 'color')
-  );
+export function resolveFullscreenBackground(
+  content: PopupContent,
+  channel: PopupPreviewChannel = 'mobile'
+): PopupFullscreenBackground {
+  if (content.fullscreenBackground) {
+    return content.fullscreenBackground;
+  }
+  const hasMedia =
+    channel === 'web'
+      ? Boolean(resolveWebImage(content)?.url || resolveWebVideo(content)?.url)
+      : Boolean(content.image?.url || content.video?.url);
+  return hasMedia ? 'image' : 'color';
 }
 
 /** True when mobile modal at the 300×250 IAB slot always uses in-card media, never full background. */
@@ -797,7 +806,7 @@ export function usesDisplayedFullBleedBackgroundMedia(
     return false;
   }
   if (content.layout === 'fullscreen') {
-    return resolveFullscreenBackground(content) === 'image';
+    return resolveFullscreenBackground(content, channel) === 'image';
   }
   return true;
 }

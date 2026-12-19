@@ -8,6 +8,7 @@ import {
   resolveWebLayout,
   resolveWebOverlay,
   resolveMediaPlacement,
+  resolveFullscreenBackground,
   resolveWebPopup,
   resolveWebSize,
   resolveWebVideo,
@@ -99,6 +100,51 @@ describe('web resolution & sample fixtures', () => {
       value: 'https://dev.optikpi.com/en/library/card/all?page=1',
       openInNewTab: false
     });
+  });
+
+  it('preserves title and body when mobile imageOnly overrides to Web modal', () => {
+    const content = parsePopupContent({
+      version: 1,
+      layout: 'imageOnly',
+      size: 'md',
+      webLayout: 'modal',
+      title: 'Offer headline',
+      body: 'Offer details',
+      image: { url: 'https://cdn.example/promo.png' },
+      buttons: []
+    });
+    expect(content).not.toBeNull();
+    expect(content!.title).toBe('Offer headline');
+    expect(content!.body).toBe('Offer details');
+
+    const resolved = resolveWebPopup(content!);
+    expect(resolved.layout).toBe('modal');
+    expect(resolved.title).toBe('Offer headline');
+    expect(resolved.body).toBe('Offer details');
+  });
+
+  it('defaults fullscreen background to image from Web media when mobile media is absent', () => {
+    const content = {
+      version: 1 as const,
+      layout: 'fullscreen' as const,
+      size: 'lg' as const,
+      title: 'Headline',
+      mediaPlacement: 'background' as const,
+      webImage: { url: 'https://cdn.example/web-only.png', alt: 'web' },
+      buttons: [],
+      close: { show: true, position: 'topRight' as const, tapOutsideToClose: true },
+      theme: {
+        background: '#FFFFFF',
+        text: '#101828',
+        primary: '#7F56D9',
+        overlayOpacity: 0.5,
+        radius: 16
+      }
+    };
+    expect(resolveFullscreenBackground(content, 'mobile')).toBe('color');
+    expect(resolveFullscreenBackground(content, 'web')).toBe('image');
+    expect(usesDisplayedFullBleedBackgroundMedia(content, 'web')).toBe(true);
+    expect(usesDisplayedFullBleedBackgroundMedia(content, 'mobile')).toBe(false);
   });
 
   it('resolveWebLayout matches library Web rules', () => {
