@@ -637,11 +637,13 @@ public final class PopupOverlayView extends FrameLayout {
         new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
     addMediaOverlayIfConfigured(stack);
 
-    LinearLayout body =
+    LinearLayout contentColumn =
         mediaContentColumn(content.buttons, MEDIA_TEXT_COLOR, content.contentLevel);
-    body.setPadding(
+    ScrollView scroll = new ScrollView(getContext());
+    scroll.setPadding(
         dp(24) + insetL, dp(48) + insetT, dp(24) + insetR, dp(24) + insetB);
-    stack.addView(body, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+    bindFullBleedForegroundScroll(scroll, contentColumn);
+    stack.addView(scroll, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
     card.addView(stack, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
     addCloseButton(card, true, 0, true);
