@@ -376,39 +376,56 @@ class _Layout {
   Widget _legacyFullscreen() {
     final hasMedia = content.hasMedia;
     return Stack(
-      key: PopupKeys.legacyFullscreen,
+      key: PopupKeys.card,
       children: [
-        ColoredBox(
-          color: theme.background,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (hasMedia)
-                SizedBox(
-                  height: screen.height * 0.52,
-                  child: PopupMediaView(
-                    video: content.video,
-                    image: content.image,
-                    images: view.images,
-                    placeholder: theme.text,
-                    videoBuilder: view.videoBuilder,
-                    videoKey: PopupKeys.video,
+        Stack(
+          key: PopupKeys.legacyFullscreen,
+          children: [
+            ColoredBox(
+              color: theme.background,
+              child: CustomScrollView(
+                slivers: [
+                  SliverFillRemaining(
+                    hasScrollBody: false,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (hasMedia)
+                          SizedBox(
+                            height: screen.height * 0.52,
+                            child: PopupMediaView(
+                              video: content.video,
+                              image: content.image,
+                              images: view.images,
+                              placeholder: theme.text,
+                              videoBuilder: view.videoBuilder,
+                              videoKey: PopupKeys.video,
+                            ),
+                          ),
+                        Expanded(
+                          child: Padding(
+                            padding: EdgeInsets.fromLTRB(
+                              24 + insets.left,
+                              hasMedia ? 24 : 24 + insets.top,
+                              24 + insets.right,
+                              24 + insets.bottom,
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [_textBlock(), _buttons(content.buttons)],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-              Expanded(
-                child: Padding(
-                  padding: EdgeInsets.fromLTRB(24, 24, 24, 24 + insets.bottom),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [_textBlock(), _buttons(content.buttons)],
-                  ),
-                ),
+                ],
               ),
-            ],
-          ),
+            ),
+            _closeButton(dark: true, top: insets.top),
+          ],
         ),
-        _closeButton(dark: true, top: insets.top),
       ],
     );
   }
