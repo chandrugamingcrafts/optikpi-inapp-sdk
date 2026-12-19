@@ -296,6 +296,19 @@ class _PopupVideoPlayerState extends State<PopupVideoPlayer> with WidgetsBinding
     WidgetsBinding.instance.ensureVisualUpdate();
   }
 
+  String? get _fallbackImageAlt {
+    final alt = widget.fallbackImage?.alt;
+    if (alt == null || alt.isEmpty) return null;
+    return alt;
+  }
+
+  /// Keeps [PopupImage.alt] on screen readers while the poster or video texture is shown.
+  Widget _withFallbackImageSemantics(Widget child) {
+    final label = _fallbackImageAlt;
+    if (label == null) return child;
+    return Semantics(image: true, label: label, excludeSemantics: true, child: child);
+  }
+
   Widget _poster() {
     final url = widget.posterUrl;
     final fallback = widget.fallbackImage;
@@ -322,7 +335,11 @@ class _PopupVideoPlayerState extends State<PopupVideoPlayer> with WidgetsBinding
       );
     }
     if (fallback != null) {
-      return PopupImageView(image: fallback, images: widget.images, placeholder: widget.placeholder);
+      return PopupImageView(
+        image: fallback,
+        images: widget.images,
+        placeholder: widget.placeholder,
+      );
     }
     return ColoredBox(
       color: widget.placeholder.withValues(alpha: 0.08),
@@ -334,7 +351,7 @@ class _PopupVideoPlayerState extends State<PopupVideoPlayer> with WidgetsBinding
   Widget build(BuildContext context) {
     final controller = _controller;
     if (!_initialized || controller == null) {
-      return _poster();
+      return _withFallbackImageSemantics(_poster());
     }
     final size = controller.value.size;
     final width = size.width > 0 ? size.width : 16.0;
@@ -347,9 +364,11 @@ class _PopupVideoPlayerState extends State<PopupVideoPlayer> with WidgetsBinding
       ),
     );
     if (!_hasFirstFrame) {
-      return Stack(fit: StackFit.expand, children: [videoWidget, _poster()]);
+      return _withFallbackImageSemantics(
+        Stack(fit: StackFit.expand, children: [videoWidget, _poster()]),
+      );
     }
-    return videoWidget;
+    return _withFallbackImageSemantics(videoWidget);
   }
 }
 
@@ -458,8 +477,7 @@ class PopupOverlayLayer extends StatelessWidget {
                 .toList();
         if (parsedColors.length >= 2) {
           final angleMatch = _anglePattern.firstMatch(css);
-          final parsedAngle =
-              angleMatch != null ? double.tryParse(angleMatch.group(1)!) : null;
+          final parsedAngle = angleMatch != null ? double.tryParse(angleMatch.group(1)!) : null;
           return (
             mode: PopupOverlayMode.gradient,
             colors: parsedColors,
