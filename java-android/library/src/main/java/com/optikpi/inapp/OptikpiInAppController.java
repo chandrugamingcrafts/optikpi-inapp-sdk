@@ -638,6 +638,7 @@ public final class OptikpiInAppController {
     picking = true;
     pickAgain = false;
     int visitSnapshot = visit;
+    int pickEpochSnapshot = pickEpoch;
     InAppPopup next = null;
     try {
       for (int prefetchPass = 0; prefetchPass < 4 && inForeground; prefetchPass++) {
@@ -687,15 +688,14 @@ public final class OptikpiInAppController {
     }
     InAppPopup picked = next;
     int pickedVisit = visitSnapshot;
-    int publishEpoch = pickEpoch;
     // The pick ran on the worker thread. A logout or a screen change can land on the main thread
     // between that check and this post, so decide again where the state changes, in one go.
-    main.post(() -> publish(s, picked, pickedVisit, publishEpoch));
+    main.post(() -> publish(s, picked, pickedVisit, pickEpochSnapshot));
   }
 
   /** Main thread. Shows [picked] only if the world is still the one it was picked for. */
   private void publish(Session s, InAppPopup picked, int pickedVisit, int publishEpoch) {
-    if (publishEpoch != pickEpoch) {
+    if (refreshInFlight || publishEpoch != pickEpoch) {
       InAppLog.log("drop " + picked.id + ": a forced refresh superseded this pick");
       showMoment();
       return;
