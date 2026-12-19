@@ -481,7 +481,7 @@ public final class PopupOverlayView extends FrameLayout {
         () -> {
           int pad = scroll.getPaddingTop() + scroll.getPaddingBottom();
           int viewport = scroll.getHeight() - pad;
-          if (viewport > 0) {
+          if (viewport > 0 && contentColumn.getMinimumHeight() != viewport) {
             contentColumn.setMinimumHeight(viewport);
           }
         };

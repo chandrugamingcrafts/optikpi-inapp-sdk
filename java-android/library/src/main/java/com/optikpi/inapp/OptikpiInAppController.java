@@ -494,6 +494,11 @@ public final class OptikpiInAppController {
           if (session == null || !inForeground) {
             return;
           }
+          ActivePopup active = current;
+          if (active != null && !active.isTest && !active.drawn) {
+            InAppLog.log("drop " + active.popup.id + ": refresh before first draw");
+            setCurrent(null);
+          }
           pickEpoch++;
           refreshInFlight = true;
           pickAgain = true;
