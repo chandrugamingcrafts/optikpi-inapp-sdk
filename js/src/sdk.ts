@@ -1,0 +1,681 @@
+import { clampNextCheckAfterSec, DEFAULT_NEXT_CHECK_SEC, PopupClient, PopupHttpError } from './client';
+import { logDebug, logWarn, setDebugEnabled } from './log';
+import { parsePopupContent, resolveWebPopup } from './parser';
+import { readPlayerTokenClaims } from './playerToken';
+import { renderWebPopup, type ModalHandle } from './renderer';
+import { EventQueue, ShownStore, type StorageAdapter } from './storage';
+import type {
+  InAppPopup,
+  OptikpiActionEvent,
+  OptikpiInitOptions,
+  PopupEvent,
+  RequestContext,
+  ResolvedWebAction
+} from './types';
+
+export type SdkInternalDeps = {
+  storage?: StorageAdapter;
+  document?: Document;
+  window?: Window;
+  now?: () => number;
+  requestAnimationFrame?: (callback: FrameRequestCallback) => number;
+  cancelAnimationFrame?: (handle: number) => void;
+};
+
+export class OptikpiInAppController {
+  private readonly shownStore: ShownStore;
+  private readonly eventQueue: EventQueue;
+  private readonly doc: Document;
+  private readonly win: Window;
+  private readonly now: () => number;
+  private readonly requestAnimationFrame: (callback: FrameRequestCallback) => number;
+  private readonly cancelAnimationFrame: (handle: number) => void;
+
+  private client: PopupClient | null = null;
+  /** apiKey/baseUrl from init; kept when the first player token is unreadable. */
+  private setup: { apiKey: string; baseUrl: string } | null = null;
+  private context: RequestContext | null = null;
+  private onAction?: (event: OptikpiActionEvent) => void;
+  private authPaused = false;
+  private lastFetchAtMs = 0;
+  private nextCheckAfterSec = DEFAULT_NEXT_CHECK_SEC;
+  private activeModal: ModalHandle | null = null;
+  /** Popup waiting to be shown once the tab is visible and no modal is open. */
+  private pendingPopup: { popup: InAppPopup; context: RequestContext } | null = null;
+  /** Retries a claim that lost the storage mutex before anyone stored the popup id. */
+  private claimRetryTimer: ReturnType<typeof setTimeout> | null = null;
+  private claimRetries = 0;
+  private listenersAttached = false;
+  private autoDismissTimer: ReturnType<typeof setTimeout> | null = null;
+  private impressionFrameId: number | null = null;
+  /** Monotonic id so older in-flight popup GETs cannot overwrite newer fetch results. */
+  private popupFetchGeneration = 0;
+  /** Popup awaiting the second paint frame before impression is recorded. */
+  private impressionPending: { popup: InAppPopup; context: RequestContext } | null = null;
+
+  private static readonly CLAIM_RETRY_MS = 50;
+  /** Covers the shared mutex TTL so a busy lock does not wait for the next fetch. */
+  private static readonly CLAIM_RETRY_LIMIT = 40;
+
+  constructor(deps?: SdkInternalDeps) {
+    this.shownStore = new ShownStore(deps?.storage);
+    this.eventQueue = new EventQueue({ storage: deps?.storage });
+    this.doc = deps?.document ?? globalThis.document;
+    this.win = deps?.window ?? globalThis.window;
+    this.now = deps?.now ?? (() => Date.now());
+    this.requestAnimationFrame =
+      deps?.requestAnimationFrame ?? ((callback) => this.win.requestAnimationFrame(callback));
+    this.cancelAnimationFrame =
+      deps?.cancelAnimationFrame ?? ((handle) => this.win.cancelAnimationFrame(handle));
+  }
+
+  private readonly handleVisibilityChange = (): void => {
+    if (this.doc.visibilityState === 'hidden') {
+      // Persist deferred events even after logout; network sends stay gated below.
+      this.eventQueue.prepareForUnloadFlush();
+      if (!this.context || !this.client || this.authPaused) return;
+      void this.flushEvents({ keepalive: true });
+      return;
+    }
+    if (!this.context || !this.client) return;
+    if (this.doc.visibilityState === 'visible') {
+      // Foreground is an explicit flush point, independent of popup fetch throttle.
+      this.claimRetries = 0;
+      void this.flushEvents();
+      this.tryPresentPending();
+      void this.fetchAndShowIfDue();
+    }
+  };
+
+  private readonly handlePageHide = (event: Event): void => {
+    if (event instanceof PageTransitionEvent && event.persisted) return;
+    this.cancelPendingImpression();
+    this.eventQueue.prepareForUnloadFlush();
+    if (!this.context || !this.client || this.authPaused) return;
+    void this.flushEvents({ keepalive: true });
+  };
+
+  private attachLifecycleListeners(): void {
+    if (this.listenersAttached) return;
+    this.doc?.addEventListener?.('visibilitychange', this.handleVisibilityChange);
+    this.win?.addEventListener?.('pagehide', this.handlePageHide);
+    this.listenersAttached = true;
+  }
+
+  private detachLifecycleListeners(): void {
+    if (!this.listenersAttached) return;
+    this.doc?.removeEventListener?.('visibilitychange', this.handleVisibilityChange);
+    this.win?.removeEventListener?.('pagehide', this.handlePageHide);
+    this.listenersAttached = false;
+  }
+
+  async init(options: OptikpiInitOptions): Promise<void> {
+    if (typeof options.debug === 'boolean') {
+      setDebugEnabled(options.debug);
+    }
+
+    this.closeActiveModal();
+    this.cancelClaimRetry();
+    this.pendingPopup = null;
+    this.onAction = options.onAction;
+    this.client = new PopupClient(options.fetch);
+    this.authPaused = false;
+    this.lastFetchAtMs = 0;
+    this.nextCheckAfterSec = DEFAULT_NEXT_CHECK_SEC;
+    this.popupFetchGeneration = 0;
+
+    if (!options.apiKey || !options.baseUrl) {
+      logWarn('init requires non-empty apiKey and baseUrl');
+      this.setup = null;
+      this.context = null;
+      this.detachLifecycleListeners();
+      return;
+    }
+
+    this.setup = { apiKey: options.apiKey, baseUrl: options.baseUrl };
+
+    const claims = readPlayerTokenClaims(options.playerToken);
+    if (!claims) {
+      logWarn('could not read sub/wid from playerToken; skipping fetch');
+      this.context = null;
+      this.authPaused = false;
+      this.detachLifecycleListeners();
+      return;
+    }
+
+    this.context = {
+      apiKey: options.apiKey,
+      playerToken: options.playerToken,
+      baseUrl: options.baseUrl,
+      workspaceId: claims.workspaceId,
+      playerId: claims.playerId
+    };
+
+    this.attachLifecycleListeners();
+
+    void this.flushEvents();
+    if (this.authPaused) return;
+    await this.fetchAndShow();
+  }
+
+  async setPlayerToken(playerToken: string): Promise<void> {
+    if (!this.setup || !this.client) {
+      logWarn('setPlayerToken called before init');
+      return;
+    }
+
+    const claims = readPlayerTokenClaims(playerToken);
+    if (!claims) {
+      this.pauseAuthentication('could not read sub/wid from playerToken; pausing fetch');
+      return;
+    }
+
+    const previous = this.context;
+    const playerChanged =
+      !previous ||
+      claims.playerId !== previous.playerId ||
+      claims.workspaceId !== previous.workspaceId;
+
+    this.context = {
+      apiKey: this.setup.apiKey,
+      playerToken,
+      baseUrl: this.setup.baseUrl,
+      playerId: claims.playerId,
+      workspaceId: claims.workspaceId
+    };
+    this.authPaused = false;
+    if (playerChanged) {
+      this.popupFetchGeneration += 1;
+      this.closeActiveModal();
+      this.cancelClaimRetry();
+      this.pendingPopup = null;
+      this.lastFetchAtMs = 0;
+    }
+
+    if (!previous) {
+      this.attachLifecycleListeners();
+    }
+
+    this.tryPresentPending();
+    void this.flushEvents();
+    if (this.authPaused) return;
+    await this.fetchAndShow();
+  }
+
+  logout(): void {
+    this.popupFetchGeneration += 1;
+    this.closeActiveModal();
+    this.cancelClaimRetry();
+    this.pendingPopup = null;
+    this.eventQueue.cancelScheduledFlush();
+    this.eventQueue.abortInflightSend();
+    // Leave pagehide/hidden listeners in place so a mutex-deferred event can still
+    // be written on navigation. context is cleared below, so those handlers do not send.
+    this.setup = null;
+    this.context = null;
+    this.authPaused = false;
+    this.lastFetchAtMs = 0;
+    logDebug('logged out');
+  }
+
+  showTest(rawContent: unknown): ModalHandle | null {
+    const content = parsePopupContent(rawContent);
+    if (!content) {
+      logWarn('showTest: invalid PopupContent');
+      return null;
+    }
+    this.closeActiveModal();
+    const resolved = resolveWebPopup(content);
+    const handle = renderWebPopup(
+      resolved,
+      {
+        onButtonClick: (_index, action) => {
+          this.closeActiveModal();
+          this.executeAction(action);
+        },
+        onImageTap: (tapAction) => {
+          this.closeActiveModal();
+          this.openUrl(tapAction.value, tapAction.openInNewTab);
+        },
+        onDismiss: () => {
+          this.closeActiveModal();
+        }
+      },
+      this.doc
+    );
+    this.activeModal = handle;
+    return handle;
+  }
+
+  setDebug(enabled: boolean): void {
+    setDebugEnabled(enabled);
+  }
+
+  private closeActiveModal(options?: { fromUserInteraction?: boolean }): void {
+    if (options?.fromUserInteraction) {
+      this.confirmPendingImpressionIfNeeded();
+    } else {
+      this.cancelPendingImpression();
+    }
+    this.cancelAutoDismiss();
+    if (this.activeModal) {
+      this.activeModal.destroy();
+      this.activeModal = null;
+    }
+  }
+
+  private cancelImpressionFrames(): void {
+    if (this.impressionFrameId !== null) {
+      this.cancelAnimationFrame(this.impressionFrameId);
+      this.impressionFrameId = null;
+    }
+  }
+
+  private cancelPendingImpression(): void {
+    this.cancelImpressionFrames();
+    if (this.impressionPending) {
+      this.shownStore.releaseShown(this.impressionPending.popup.id);
+      this.impressionPending = null;
+    }
+  }
+
+  private confirmPendingImpressionIfNeeded(): void {
+    if (!this.impressionPending) {
+      this.cancelImpressionFrames();
+      return;
+    }
+    this.cancelImpressionFrames();
+    const pending = this.impressionPending;
+    this.impressionPending = null;
+
+    if (!this.activeModal || this.doc.visibilityState !== 'visible') {
+      this.shownStore.releaseShown(pending.popup.id);
+      return;
+    }
+
+    this.trackEvent(
+      {
+        trackingId: pending.popup.trackingId,
+        type: 'impression',
+        at: new Date(this.now()).toISOString()
+      },
+      pending.context
+    );
+    this.scheduleAutoDismiss(pending.popup, pending.context);
+  }
+
+  private recordImpressionAfterPaint(popup: InAppPopup, context: RequestContext): void {
+    this.trackEvent(
+      {
+        trackingId: popup.trackingId,
+        type: 'impression',
+        at: new Date(this.now()).toISOString()
+      },
+      context
+    );
+    this.scheduleAutoDismiss(popup, context);
+  }
+
+  private scheduleImpressionAfterPaint(popup: InAppPopup, context: RequestContext): void {
+    this.cancelPendingImpression();
+    this.impressionPending = { popup, context };
+
+    this.impressionFrameId = this.requestAnimationFrame(() => {
+      this.impressionFrameId = this.requestAnimationFrame(() => {
+        this.impressionFrameId = null;
+        const pending = this.impressionPending;
+        this.impressionPending = null;
+
+        if (!pending || !this.activeModal || this.doc.visibilityState !== 'visible') {
+          if (pending) {
+            this.shownStore.releaseShown(pending.popup.id);
+          }
+          return;
+        }
+
+        this.recordImpressionAfterPaint(pending.popup, pending.context);
+      });
+    });
+  }
+
+  private cancelAutoDismiss(): void {
+    if (this.autoDismissTimer !== null) {
+      clearTimeout(this.autoDismissTimer);
+      this.autoDismissTimer = null;
+    }
+  }
+
+  private scheduleAutoDismiss(popup: InAppPopup, context: RequestContext): void {
+    this.cancelAutoDismiss();
+    const sec = popup.content.autoDismissSec;
+    if (sec === undefined || sec <= 0) return;
+
+    this.autoDismissTimer = setTimeout(() => {
+      this.autoDismissTimer = null;
+      if (!this.activeModal || !this.context) return;
+      this.closeActiveModal();
+      this.trackEvent(
+        {
+          trackingId: popup.trackingId,
+          type: 'dismiss',
+          at: new Date(this.now()).toISOString()
+        },
+        context
+      );
+      this.tryPresentPending();
+    }, sec * 1000);
+  }
+
+  private async fetchAndShowIfDue(): Promise<void> {
+    if (!this.context || !this.client || this.authPaused) return;
+    const elapsedSec = (this.now() - this.lastFetchAtMs) / 1000;
+    if (this.lastFetchAtMs > 0 && elapsedSec < this.nextCheckAfterSec) {
+      return;
+    }
+    await this.fetchAndShow();
+  }
+
+  private async fetchAndShow(): Promise<void> {
+    if (!this.context || !this.client || this.authPaused) return;
+    const currentContext = this.context;
+    const fetchGeneration = ++this.popupFetchGeneration;
+
+    try {
+      const result = await this.client.fetchPopups(currentContext);
+      // Guard against logout, player switch, or a newer overlapping fetch.
+      if (this.context !== currentContext || fetchGeneration !== this.popupFetchGeneration) {
+        return;
+      }
+
+      // Cooldown starts only after a successful response so failed due fetches
+      // can retry at the next fetch moment instead of inheriting the prior interval.
+      this.lastFetchAtMs = this.now();
+      this.nextCheckAfterSec = clampNextCheckAfterSec(result.nextCheckAfterSec);
+      void this.flushEvents();
+
+      const candidate = this.selectNextPopup(result.popups);
+      if (!candidate) return;
+
+      if (this.doc.visibilityState !== 'visible') {
+        this.pendingPopup = { popup: candidate, context: currentContext };
+        logDebug('deferred popup until document is visible');
+        return;
+      }
+
+      if (this.authPaused || this.context !== currentContext) {
+        this.pendingPopup = { popup: candidate, context: currentContext };
+        logDebug('deferred popup until authentication resumes');
+        return;
+      }
+
+      this.presentPopup(candidate, currentContext);
+    } catch (error) {
+      if (error instanceof PopupHttpError && error.isAuthFailure) {
+        // Stale response bodies are dropped by generation, but auth refusal still
+        // pauses when this request's session is current (overlap without token change).
+        if (this.context === currentContext) {
+          this.pauseAuthentication(
+            `fetch refused with ${error.status}; pausing until new playerToken`
+          );
+        }
+        return;
+      }
+      logDebug('fetch failed silently', error);
+    }
+  }
+
+  private selectNextPopup(popups: InAppPopup[]): InAppPopup | null {
+    const nowMs = this.now();
+    const eligible = popups.filter((popup) => {
+      if (this.shownStore.has(popup.id)) return false;
+      if (popup.expiresAt && popup.expiresAt.getTime() <= nowMs) return false;
+      return true;
+    });
+    if (eligible.length === 0) return null;
+    eligible.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+    return eligible[0] ?? null;
+  }
+
+  private presentPopup(popup: InAppPopup, context: RequestContext): void {
+    // Keep the open interaction; defer the newly fetched popup until it finishes.
+    if (this.activeModal) {
+      this.pendingPopup = { popup, context };
+      logDebug('deferred popup; active modal still open');
+      return;
+    }
+
+    if (this.doc.visibilityState !== 'visible') {
+      this.pendingPopup = { popup, context };
+      logDebug('deferred popup; document not visible');
+      return;
+    }
+
+    // Claim before render so a second tab that lost the race never keeps a modal.
+    const claim = this.shownStore.claimShown(popup.id, popup.expiresAt ?? null);
+    if (claim === 'contended') {
+      this.pendingPopup = { popup, context };
+      this.scheduleClaimRetry();
+      logDebug(`popup ${popup.id} deferred; storage busy`);
+      return;
+    }
+    this.cancelClaimRetry();
+    if (claim !== 'won') {
+      logDebug(`popup ${popup.id} already claimed`);
+      return;
+    }
+    if (this.doc.visibilityState !== 'visible' || this.activeModal) {
+      this.shownStore.releaseShown(popup.id);
+      if (!this.activeModal) {
+        this.pendingPopup = { popup, context };
+      }
+      return;
+    }
+
+    const resolved = resolveWebPopup(popup.content);
+
+    const handle = renderWebPopup(
+      resolved,
+      {
+        onButtonClick: (buttonIndex, action) => {
+          this.closeActiveModal({ fromUserInteraction: true });
+          this.trackEvent(
+            {
+              trackingId: popup.trackingId,
+              type: 'click',
+              at: new Date(this.now()).toISOString(),
+              buttonIndex
+            },
+            context
+          );
+          this.executeAction(action);
+          this.tryPresentPending();
+        },
+        onImageTap: (tapAction) => {
+          this.closeActiveModal({ fromUserInteraction: true });
+          this.trackEvent(
+            {
+              trackingId: popup.trackingId,
+              type: 'click',
+              at: new Date(this.now()).toISOString()
+            },
+            context
+          );
+          this.openUrl(tapAction.value, tapAction.openInNewTab);
+          this.tryPresentPending();
+        },
+        onDismiss: () => {
+          this.closeActiveModal({ fromUserInteraction: true });
+          this.trackEvent(
+            {
+              trackingId: popup.trackingId,
+              type: 'dismiss',
+              at: new Date(this.now()).toISOString()
+            },
+            context
+          );
+          this.tryPresentPending();
+        }
+      },
+      this.doc
+    );
+
+    // Final visibility check after sync DOM work: only then is the popup "drawn".
+    if (this.doc.visibilityState !== 'visible') {
+      handle.destroy();
+      this.shownStore.releaseShown(popup.id);
+      this.pendingPopup = { popup, context };
+      logDebug('deferred popup after render; document not visible');
+      return;
+    }
+
+    this.activeModal = handle;
+    this.scheduleImpressionAfterPaint(popup, context);
+  }
+
+  private scheduleClaimRetry(): void {
+    if (this.claimRetryTimer !== null) return;
+    if (this.claimRetries >= OptikpiInAppController.CLAIM_RETRY_LIMIT) {
+      logDebug('shown-claim retry left pending until the next foreground');
+      return;
+    }
+    this.claimRetryTimer = setTimeout(() => {
+      this.claimRetryTimer = null;
+      this.claimRetries += 1;
+      this.tryPresentPending();
+    }, OptikpiInAppController.CLAIM_RETRY_MS);
+  }
+
+  private cancelClaimRetry(): void {
+    if (this.claimRetryTimer !== null) {
+      clearTimeout(this.claimRetryTimer);
+      this.claimRetryTimer = null;
+    }
+    this.claimRetries = 0;
+  }
+
+  private tryPresentPending(): void {
+    if (!this.pendingPopup || this.activeModal || this.authPaused) return;
+    if (this.doc.visibilityState !== 'visible') return;
+
+    const pending = this.pendingPopup;
+    this.pendingPopup = null;
+
+    if (this.shownStore.has(pending.popup.id)) return;
+    if (pending.popup.expiresAt && pending.popup.expiresAt.getTime() <= this.now()) return;
+
+    const flushContext = this.activeContextForOwner(pending.context) ?? pending.context;
+    this.presentPopup(pending.popup, flushContext);
+  }
+
+  private pauseAuthentication(message?: string): void {
+    this.authPaused = true;
+    // A dismiss/click may have already scheduled a debounced POST with the refused token.
+    this.eventQueue.cancelScheduledFlush();
+    if (message) {
+      logWarn(message);
+    }
+  }
+
+  private trackEvent(event: PopupEvent, ownerContext: RequestContext): void {
+    try {
+      const owner = {
+        workspaceId: ownerContext.workspaceId,
+        playerId: ownerContext.playerId
+      };
+      const flushHint =
+        this.client && !this.authPaused
+          ? {
+              client: this.client,
+              owner,
+              resolveContext: () => this.activeContextForOwner(ownerContext),
+              onAuthFailure: () => {
+                if (this.activeContextForOwner(ownerContext)) {
+                  this.pauseAuthentication();
+                }
+              },
+              isEligible: () =>
+                !this.authPaused && this.activeContextForOwner(ownerContext) !== null
+            }
+          : undefined;
+
+      const enqueued = this.eventQueue.enqueue(event, owner, flushHint);
+      if (!enqueued || !flushHint) return;
+
+      this.eventQueue.scheduleFlushAfterEnqueue(flushHint);
+    } catch (error) {
+      // Tracking/persistence failures must not abort URL or custom CTA actions.
+      logDebug('trackEvent failed', error);
+    }
+  }
+
+  private activeContextForOwner(owner: {
+    workspaceId: string;
+    playerId: string;
+  }): RequestContext | null {
+    if (
+      this.context &&
+      this.context.workspaceId === owner.workspaceId &&
+      this.context.playerId === owner.playerId
+    ) {
+      return this.context;
+    }
+    return null;
+  }
+
+  private async flushEvents(options?: { keepalive?: boolean }): Promise<void> {
+    if (!this.context || !this.client || this.authPaused) return;
+    const currentContext = this.context;
+    const pauseIfStillCurrent = (status: number): void => {
+      // Ignore refusals from a request whose token was already replaced.
+      if (this.context === currentContext) {
+        this.pauseAuthentication(
+          `event ingest refused with ${status}; pausing until new playerToken`
+        );
+      }
+    };
+    try {
+      await this.eventQueue.flush(
+        this.client,
+        currentContext,
+        options,
+        () => !this.authPaused && this.context === currentContext,
+        (error) => {
+          pauseIfStillCurrent(error.status);
+        }
+      );
+    } catch (error) {
+      if (error instanceof PopupHttpError && error.isAuthFailure) {
+        pauseIfStillCurrent(error.status);
+      }
+    }
+  }
+
+  private executeAction(action: ResolvedWebAction): void {
+    if (action.type === 'url') {
+      this.openUrl(action.value, action.openInNewTab);
+      return;
+    }
+    if (action.type === 'custom') {
+      this.onAction?.({ customData: action.customData });
+    }
+  }
+
+  private openUrl(url: string, openInNewTab: boolean): void {
+    if (!url) return;
+    if (openInNewTab) {
+      this.win.open(url, '_blank', 'noopener,noreferrer');
+    } else {
+      this.win.open(url, '_self');
+    }
+  }
+}
+
+const defaultController = new OptikpiInAppController();
+
+export const OptikpiInApp = {
+  init: (options: OptikpiInitOptions) => defaultController.init(options),
+  setPlayerToken: (playerToken: string) => defaultController.setPlayerToken(playerToken),
+  logout: () => defaultController.logout(),
+  showTest: (content: unknown) => defaultController.showTest(content),
+  setDebug: (enabled: boolean) => defaultController.setDebug(enabled)
+};

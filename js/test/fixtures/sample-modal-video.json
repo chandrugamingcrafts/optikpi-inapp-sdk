@@ -1,0 +1,52 @@
+{
+  "version": 1,
+  "layout": "modal",
+  "size": "lg",
+  "close": {
+    "show": true,
+    "position": "topRight",
+    "tapOutsideToClose": false
+  },
+  "theme": {
+    "background": "#FFFFFF",
+    "text": "#101828",
+    "primary": "#C2D855",
+    "overlayOpacity": 0.5,
+    "radius": 0
+  },
+  "image": {
+    "url": "https://optikpi-static-assets-dev.s3.eu-west-1.amazonaws.com/636cec175e8ab195d773c83a/email-editor/0ed0ac33-e4b8-4fdc-967b-0525e952d5c7-lib-test.jpeg",
+    "alt": "lib-test"
+  },
+  "title": "Your headline here",
+  "body": "Tell the player what is in it for them.",
+  "buttons": [
+    {
+      "label": "Call to action",
+      "style": "primary",
+      "action": {
+        "type": "deeplink",
+        "value": "app://cashier"
+      }
+    }
+  ],
+  "mergeTags": [],
+  "webLayout": "modal",
+  "webSize": "md",
+  "webContentLevel": 3,
+  "video": {
+    "url": "https://optikpi-static-assets-dev.s3.eu-west-1.amazonaws.com/636cec175e8ab195d773c83a/email-editor/692a612d-c5c1-4dc2-8738-7e49901f84d4-popup-fullscreen-sample.mp4",
+    "loop": true,
+    "muted": true
+  },
+  "fullscreenBackground": "image",
+  "overlay": {
+    "mode": "solid",
+    "color": "rgba(0,0,0,0)",
+    "endColor": "rgba(0,0,0,0.8)",
+    "angle": 180,
+    "css": "rgba(164, 114, 192, 0.84)",
+    "opacity": 0.1
+  },
+  "contentLevel": 4
+}

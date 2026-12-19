@@ -28,8 +28,6 @@ import com.optikpi.inapp.model.PopupEnums.PopupPosition;
 import com.optikpi.inapp.model.PopupEnums.PopupSize;
 import com.optikpi.inapp.model.PopupImage;
 import com.optikpi.inapp.model.PopupOverlay;
-import com.optikpi.inapp.model.PopupEnums.PopupOverlayMode;
-
 /**
  * Draws one {@link PopupContent} over the whole screen. The layouts, sizes and spacing follow the
  * Flutter package's {@code popup_view.dart} (itself a port of the web renderer): widths use the
@@ -311,9 +309,6 @@ public final class PopupOverlayView extends FrameLayout {
     return card;
   }
 
-  private static final PopupOverlay DEFAULT_MEDIA_OVERLAY =
-      new PopupOverlay(PopupOverlayMode.solid, Color.BLACK, null, 180, null, null);
-
   private static final int MEDIA_TEXT_COLOR = 0xFFFFFFFF;
 
   private int[] levelWeights(PopupContentLevel level) {
@@ -401,8 +396,14 @@ public final class PopupOverlayView extends FrameLayout {
     }
   }
 
-  private PopupOverlay mediaOverlayConfig() {
-    return content.overlay != null ? content.overlay : DEFAULT_MEDIA_OVERLAY;
+  /** Full-bleed media stack: paint overlay only when the payload includes structured overlay fields. */
+  private void addMediaOverlayIfConfigured(ViewGroup stack) {
+    if (content.overlay == null) {
+      return;
+    }
+    stack.addView(
+        new PopupOverlayLayerView(getContext(), content.overlay, content.theme.overlayOpacity),
+        new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
   }
 
   private View mediaView(int placeholderArgb) {
@@ -520,6 +521,7 @@ public final class PopupOverlayView extends FrameLayout {
       }
       LinearLayout body = new LinearLayout(getContext());
       body.setOrientation(LinearLayout.VERTICAL);
+      body.setBackgroundColor(content.theme.background);
       body.setPadding(dp(20), dp(20), dp(20), dp(20));
       addTextAndButtons(body, content.buttons);
       column.addView(body);
@@ -553,9 +555,7 @@ public final class PopupOverlayView extends FrameLayout {
     mediaStack.addView(
         mediaView(MEDIA_TEXT_COLOR),
         new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
-    mediaStack.addView(
-        new PopupOverlayLayerView(getContext(), mediaOverlayConfig(), content.theme.overlayOpacity),
-        new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+    addMediaOverlayIfConfigured(mediaStack);
 
     if (mobileFullBleed) {
       LinearLayout contentColumn =
@@ -610,9 +610,11 @@ public final class PopupOverlayView extends FrameLayout {
     }
     LinearLayout body = new LinearLayout(getContext());
     body.setOrientation(LinearLayout.VERTICAL);
+    body.setBackgroundColor(content.theme.background);
     body.setPadding(dp(24), dp(24), dp(24), dp(24));
-    addTextAndButtons(body, content.buttons);
-    column.addView(body);
+    addLegacyFullscreenTextAndButtons(body, content.buttons);
+    column.addView(
+        body, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f));
     ScrollView scroll = new ScrollView(getContext());
     scroll.setFillViewport(true);
     scroll.addView(column);
@@ -630,9 +632,7 @@ public final class PopupOverlayView extends FrameLayout {
     stack.addView(
         mediaView(MEDIA_TEXT_COLOR),
         new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
-    stack.addView(
-        new PopupOverlayLayerView(getContext(), mediaOverlayConfig(), content.theme.overlayOpacity),
-        new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+    addMediaOverlayIfConfigured(stack);
 
     LinearLayout body =
         mediaContentColumn(content.buttons, MEDIA_TEXT_COLOR, content.contentLevel);
@@ -859,6 +859,21 @@ public final class PopupOverlayView extends FrameLayout {
     if (hasTitle() || hasBody()) {
       parent.addView(textBlock());
     }
+    View row = buttons(buttons, false);
+    if (row != null) {
+      parent.addView(row);
+    }
+  }
+
+  /** Legacy stacked fullscreen: copy at top of the lower panel, buttons pinned to the bottom. */
+  private void addLegacyFullscreenTextAndButtons(
+      LinearLayout parent, java.util.List<PopupButton> buttons) {
+    if (hasTitle() || hasBody()) {
+      parent.addView(textBlock());
+    }
+    View spacer = new View(getContext());
+    parent.addView(
+        spacer, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f));
     View row = buttons(buttons, false);
     if (row != null) {
       parent.addView(row);
