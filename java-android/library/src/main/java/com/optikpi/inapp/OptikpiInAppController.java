@@ -574,16 +574,24 @@ public final class OptikpiInAppController {
       InAppLog.log("fetch failed: " + e);
     } finally {
       s.fetching = false;
-      boolean chaining = false;
-      if (pendingForceFetch && session == s && inForeground) {
-        pendingForceFetch = false;
-        refreshInFlight = true;
-        pickAgain = true;
-        fetchMoment(true);
-        chaining = true;
-      }
-      if (force && startedRefreshEpoch >= 0 && !chaining) {
-        completeForcedRefreshIfCurrent(startedRefreshEpoch, fetchSucceeded, authFailure);
+      if (force && startedRefreshEpoch >= 0) {
+        final boolean chain = pendingForceFetch && session == s && inForeground;
+        if (chain) {
+          pendingForceFetch = false;
+        }
+        final int epoch = startedRefreshEpoch;
+        final boolean succeeded = fetchSucceeded;
+        final boolean authFail = authFailure;
+        main.post(
+            () -> {
+              if (chain) {
+                refreshInFlight = true;
+                pickAgain = true;
+                fetchMoment(true);
+              } else {
+                completeForcedRefreshOnMain(epoch, succeeded, authFail);
+              }
+            });
       }
     }
     if (tokenChanged && session == s) {
@@ -591,11 +599,18 @@ public final class OptikpiInAppController {
     }
   }
 
-  /**
-   * Ends a forced refresh started at {@code startedRefreshEpoch}. Only the latest refresh generation
-   * (tracked via {@link #pickEpoch}) may clear {@link #refreshInFlight}.
-   */
+  /** Worker thread: finish a forced refresh on the main looper with {@link #refreshPopups()}. */
   private void completeForcedRefreshIfCurrent(
+      int startedRefreshEpoch, boolean fetchSucceeded, boolean authFailure) {
+    main.post(
+        () -> completeForcedRefreshOnMain(startedRefreshEpoch, fetchSucceeded, authFailure));
+  }
+
+  /**
+   * Main thread. Ends a forced refresh started at {@code startedRefreshEpoch}. Only the latest
+   * refresh generation ({@link #pickEpoch}) may clear {@link #refreshInFlight}.
+   */
+  private void completeForcedRefreshOnMain(
       int startedRefreshEpoch, boolean fetchSucceeded, boolean authFailure) {
     if (startedRefreshEpoch < 0 || startedRefreshEpoch != pickEpoch) {
       return;
@@ -605,7 +620,7 @@ public final class OptikpiInAppController {
     }
     refreshInFlight = false;
     if (!fetchSucceeded && !authFailure) {
-      main.post(this::showMoment);
+      showMoment();
     }
   }
 
