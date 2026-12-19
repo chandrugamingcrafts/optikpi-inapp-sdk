@@ -511,15 +511,20 @@ public final class OptikpiInAppController {
   }
 
   private void fetchMoment(boolean force) {
+    fetchMoment(force, force ? pickEpoch : -1);
+  }
+
+  private void fetchMoment(boolean force, int forcedRefreshEpoch) {
     Session s = session;
     if (s == null) {
       return;
     }
-    workers.execute(() -> maybeFetch(s, force));
+    final int refreshEpoch = forcedRefreshEpoch;
+    workers.execute(() -> maybeFetch(s, force, refreshEpoch));
   }
 
-  private void maybeFetch(Session s, boolean force) {
-    final int refreshEpochAtRequest = force ? pickEpoch : -1;
+  private void maybeFetch(Session s, boolean force, int forcedRefreshEpoch) {
+    final int refreshEpochAtRequest = force ? forcedRefreshEpoch : -1;
     if (session != s || !inForeground) {
       completeForcedRefreshIfCurrent(refreshEpochAtRequest, false, false);
       return;
@@ -539,7 +544,7 @@ public final class OptikpiInAppController {
       return;
     }
     s.fetching = true;
-    final int startedRefreshEpoch = force ? pickEpoch : -1;
+    final int startedRefreshEpoch = refreshEpochAtRequest;
     boolean fetchSucceeded = false;
     boolean authFailure = false;
     boolean tokenChanged = false;
