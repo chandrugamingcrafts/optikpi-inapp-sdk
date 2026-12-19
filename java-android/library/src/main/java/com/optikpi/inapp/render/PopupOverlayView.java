@@ -331,6 +331,20 @@ public final class PopupOverlayView extends FrameLayout {
     }
   }
 
+  /** Mobile full-bleed modal: top / center / bottom spacer split (not fullscreen bias). */
+  private int[] mobileFullBleedModalLevelWeights(PopupContentLevel level) {
+    switch (level) {
+      case level1:
+        return new int[] {0, 1};
+      case level2:
+        return new int[] {1, 1};
+      case level3:
+      case level4:
+      default:
+        return new int[] {1, 0};
+    }
+  }
+
   /** Tailwind band heights from PopupRenderer.tsx (dp on mobile). */
   private int modalImageBandHeightDp() {
     if (desktop()) {
@@ -428,7 +442,12 @@ public final class PopupOverlayView extends FrameLayout {
 
   private LinearLayout mediaContentColumn(
       java.util.List<PopupButton> buttons, int textColor, PopupContentLevel level) {
-    int[] weights = levelWeights(level);
+    return mediaContentColumn(buttons, textColor, levelWeights(level));
+  }
+
+  private LinearLayout mediaContentColumn(
+      java.util.List<PopupButton> buttons, int textColor, int[] spacerWeights) {
+    int[] weights = spacerWeights;
     LinearLayout column = new LinearLayout(getContext());
     column.setOrientation(LinearLayout.VERTICAL);
     if (weights[0] > 0) {
@@ -546,7 +565,8 @@ public final class PopupOverlayView extends FrameLayout {
 
     if (mobileFullBleed) {
       LinearLayout contentColumn =
-          mediaContentColumn(buttons, MEDIA_TEXT_COLOR, effectiveLevel);
+          mediaContentColumn(
+              buttons, MEDIA_TEXT_COLOR, mobileFullBleedModalLevelWeights(effectiveLevel));
       ScrollView scroll = new ScrollView(getContext());
       scroll.setPadding(dp(20), dp(40), dp(20), dp(20));
       bindFullBleedForegroundScroll(scroll, contentColumn);
