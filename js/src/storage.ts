@@ -1235,8 +1235,16 @@ export class EventQueue {
     this.inflightSendAbort?.abort();
   }
 
+  private ingestSessionDiffers(a: RequestContext, b: RequestContext): boolean {
+    return (
+      a.playerToken !== b.playerToken ||
+      a.apiKey !== b.apiKey ||
+      a.baseUrl !== b.baseUrl
+    );
+  }
+
   private flushContextDiffers(a: RequestContext, b: RequestContext): boolean {
-    return a.playerToken !== b.playerToken || a.apiKey !== b.apiKey;
+    return this.ingestSessionDiffers(a, b);
   }
 
   /** Read through a method so TS does not narrow away concurrent nextFlush writes. */
@@ -1328,10 +1336,7 @@ export class EventQueue {
   private pendingReplacesAuth(request: FlushRequest): boolean {
     const pending = this.readNextFlush();
     if (!pending) return false;
-    return (
-      pending.context.playerToken !== request.context.playerToken ||
-      pending.context.apiKey !== request.context.apiKey
-    );
+    return this.ingestSessionDiffers(pending.context, request.context);
   }
 
   /** Obsolete when a newer token is pending, or the caller has already left this session. */

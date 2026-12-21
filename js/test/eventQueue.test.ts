@@ -1223,6 +1223,38 @@ describe('EventQueue', () => {
     expect(queue.size).toBe(0);
     expect(tokens).toEqual(['tok1', 'tok1-refreshed']);
   });
+
+  it('ignores auth failure from a pending flush when the ingest endpoint changes', async () => {
+    const storage = createMemoryStorage();
+    const queue = new EventQueue({ storage });
+    let resolveFirst!: (value: Response) => void;
+    const firstResponse = new Promise<Response>((resolve) => {
+      resolveFirst = resolve;
+    });
+    const urls: string[] = [];
+    const fetchMock = vi.fn<typeof globalThis.fetch>().mockImplementation((url) => {
+      urls.push(String(url));
+      if (urls.length === 1) return firstResponse;
+      return Promise.resolve(new Response(null, { status: 204 }));
+    });
+    const client = new PopupClient(fetchMock);
+    const ctxNew = { ...ctxPlayer1, baseUrl: 'https://staging.optikpi.com/apigw' };
+
+    queue.enqueue(
+      { trackingId: 'trk_endpoint', type: 'click', at: '2026-10-28T09:20:02.000Z', buttonIndex: 0 },
+      ctxPlayer1
+    );
+
+    const firstFlush = queue.flush(client, ctxPlayer1);
+    const endpointFlush = queue.flush(client, ctxNew);
+
+    resolveFirst(new Response('', { status: 403 }));
+    await expect(firstFlush).resolves.toBeUndefined();
+    await expect(endpointFlush).resolves.toBeUndefined();
+    expect(queue.size).toBe(0);
+    expect(urls).toHaveLength(2);
+    expect(urls[1]).toContain('staging.optikpi.com');
+  });
 });
 
 describe('storage lock resilience', () => {

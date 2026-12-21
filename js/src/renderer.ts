@@ -28,6 +28,10 @@ function webImageOnlyAspectRatio(size: WebModalSize): string {
   return size === 'lg' ? '16 / 9' : '4 / 5';
 }
 
+function webImageOnlyViewportWidthFactor(size: WebModalSize): number {
+  return size === 'lg' ? 16 / 9 : 4 / 5;
+}
+
 /** Web image-only is always vertically centred; `webContentLevel` applies to modal copy only. */
 function imageOnlyBackdropClass(): string {
   return 'optikpi-backdrop--align-center';
@@ -304,6 +308,11 @@ const SHADOW_STYLES = `
 .optikpi-modal--image-only {
   flex: 0 0 auto;
   min-height: 0;
+  width: min(
+    var(--optikpi-image-only-max-width),
+    calc(100vw - 32px),
+    calc((100vh - 32px) * var(--optikpi-image-only-viewport-width-factor))
+  );
 }
 .optikpi-modal--legacy-stacked {
   color: inherit;
@@ -491,7 +500,11 @@ export function renderImageOnlyPopup(
   modal.setAttribute('data-layout', 'imageOnly');
   modal.setAttribute('data-size', popup.size);
   modal.setAttribute('data-content-level', String(popup.contentLevel));
-  modal.style.width = `${MODAL_WIDTH_PX[popup.size]}px`;
+  modal.style.setProperty('--optikpi-image-only-max-width', `${MODAL_WIDTH_PX[popup.size]}px`);
+  modal.style.setProperty(
+    '--optikpi-image-only-viewport-width-factor',
+    String(webImageOnlyViewportWidthFactor(popup.size))
+  );
   modal.style.aspectRatio = webImageOnlyAspectRatio(popup.size);
   modal.style.borderRadius = `${popup.theme.radius}px`;
   modal.style.background = 'transparent';

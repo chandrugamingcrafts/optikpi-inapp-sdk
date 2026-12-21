@@ -1015,6 +1015,36 @@ describe('Modal renderer (Shadow DOM)', () => {
     });
     const modal = handle.shadowRoot.querySelector('[data-testid="optikpi-modal"]') as HTMLElement;
     expect(modal.style.aspectRatio).toBe('4 / 5');
+    expect(modal.style.getPropertyValue('--optikpi-image-only-max-width').trim()).toBe('560px');
+    expect(modal.style.getPropertyValue('--optikpi-image-only-viewport-width-factor').trim()).toBe(
+      '0.8'
+    );
+    handle.destroy();
+  });
+
+  it('constrains image-only width on short viewports to preserve aspect ratio', () => {
+    const resolved = resolveWebPopup(
+      parsePopupContent({
+        version: 1,
+        layout: 'imageOnly',
+        size: 'md',
+        image: { url: 'https://cdn.example/promo.png', alt: 'Promo' },
+        buttons: [],
+        close: { show: true, position: 'topRight', tapOutsideToClose: false }
+      })!
+    );
+    const handle = renderImageOnlyPopup(resolved, {
+      onButtonClick: vi.fn(),
+      onImageTap: vi.fn(),
+      onDismiss: vi.fn()
+    });
+    const modal = handle.shadowRoot.querySelector('[data-testid="optikpi-modal"]') as HTMLElement;
+    const sheet = handle.shadowRoot.querySelector('style')?.textContent ?? '';
+    expect(sheet).toContain('--optikpi-image-only-viewport-width-factor');
+    expect(sheet).toContain('100vh - 32px');
+    expect(modal.style.getPropertyValue('--optikpi-image-only-viewport-width-factor').trim()).toBe(
+      '0.8'
+    );
     handle.destroy();
   });
 
