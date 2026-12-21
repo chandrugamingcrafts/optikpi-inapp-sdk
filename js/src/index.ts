@@ -13,6 +13,7 @@ export {
   resolveWebContentLevel,
   resolveWebImage,
   resolveWebImageTapAction,
+  hasWebModalConfiguration,
   resolveWebLayout,
   resolveWebOverlay,
   resolveWebPopup,

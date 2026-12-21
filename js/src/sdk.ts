@@ -226,6 +226,9 @@ export class OptikpiInAppController {
     }
     this.closeActiveModal();
     const resolved = resolveWebPopup(content);
+    logDebug(
+      `showTest: web layout=${resolved.layout} size=${resolved.size} showMedia=${resolved.showMedia} buttons=${resolved.buttons.length}`
+    );
     const handle = renderWebPopup(
       resolved,
       {

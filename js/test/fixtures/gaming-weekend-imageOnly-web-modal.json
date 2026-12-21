@@ -1,0 +1,64 @@
+{
+  "version": 1,
+  "layout": "imageOnly",
+  "size": "lg",
+  "title": "Get Ready for the Ultimate Gaming Weekend: Explore New Games, Exciting Challenge",
+  "body": "Join the gaming action this weekend! Explore the latest games, discover exciting challenges and check out special events. Open the lobby to see what is new and experience live action at your own pace.",
+  "buttons": [
+    {
+      "label": "Call to action",
+      "style": "primary",
+      "action": {
+        "type": "deeplink",
+        "value": "app://cashier"
+      }
+    }
+  ],
+  "close": {
+    "show": true,
+    "position": "topRight",
+    "tapOutsideToClose": false
+  },
+  "theme": {
+    "background": "#FFFFFF",
+    "text": "#101828",
+    "primary": "#7F56D9",
+    "overlayOpacity": 0.5,
+    "radius": 0
+  },
+  "webLayout": "modal",
+  "webSize": "lg",
+  "webContentLevel": 3,
+  "mergeTags": ["phone_number"],
+  "fullscreenBackground": "image",
+  "overlay": {
+    "mode": "gradient",
+    "color": "rgba(0,0,0,0)",
+    "endColor": "rgba(0,0,0,0.8)",
+    "angle": 180,
+    "css": "linear-gradient(180deg, rgba(0,0,0,0) 0%, rgba(0,0,0,0.8) 100%)"
+  },
+  "contentLevel": 4,
+  "image": {
+    "url": "https://optikpi-static-assets-dev.s3.eu-west-1.amazonaws.com/636cec175e8ab195d773c83a/email-editor/a9f29586-96ea-454a-a0f2-4399553daee4-1080x1350__2_.png",
+    "alt": "1080x1350 (2)",
+    "tapAction": {
+      "type": "deeplink",
+      "value": "deposit"
+    },
+    "webTapAction": {
+      "type": "url",
+      "value": "https://casino.optikpi-hz.com/home",
+      "openInNewTab": true
+    }
+  },
+  "webImage": {
+    "url": "https://optikpi-static-assets-dev.s3.eu-west-1.amazonaws.com/636cec175e8ab195d773c83a/email-editor/ddad6032-c8f7-42cd-bcc3-d653794b1133-Image_1440x1000.png",
+    "alt": "Image_1440x1000"
+  },
+  "webVideo": {
+    "url": "https://optikpi-static-assets-dev.s3.eu-west-1.amazonaws.com/636cec175e8ab195d773c83a/email-editor/b14637b4-560f-4876-a537-6948f64f7871-Video_1440x1000.mp4",
+    "loop": true,
+    "muted": true
+  }
+}

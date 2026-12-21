@@ -123,6 +123,63 @@ describe('web resolution & sample fixtures', () => {
     expect(resolved.body).toBe('Offer details');
   });
 
+  it('applies Web modal rules for imageOnly rows with webLayout modal (copy, buttons, media)', () => {
+    const content = parsePopupContent({
+      version: 1,
+      layout: 'imageOnly',
+      size: 'lg',
+      webLayout: 'modal',
+      webSize: 'lg',
+      webContentLevel: 3,
+      title: 'Get Ready for the Ultimate Gaming Weekend',
+      body: 'Join the gaming action this weekend!',
+      buttons: [
+        {
+          label: 'Call to action',
+          style: 'primary',
+          action: { type: 'deeplink', value: 'app://cashier' }
+        }
+      ],
+      close: { show: true, position: 'topRight', tapOutsideToClose: false },
+      theme: {
+        background: '#FFFFFF',
+        text: '#101828',
+        primary: '#7F56D9',
+        overlayOpacity: 0.5,
+        radius: 0
+      },
+      fullscreenBackground: 'image',
+      overlay: {
+        mode: 'gradient',
+        color: 'rgba(0,0,0,0)',
+        endColor: 'rgba(0,0,0,0.8)',
+        angle: 180,
+        css: 'linear-gradient(180deg, rgba(0,0,0,0) 0%, rgba(0,0,0,0.8) 100%)'
+      },
+      image: {
+        url: 'https://cdn.example/mobile.png',
+        webTapAction: { type: 'url', value: 'https://example.com/home', openInNewTab: true }
+      },
+      webImage: { url: 'https://cdn.example/web.png', alt: 'Web still' },
+      webVideo: { url: 'https://cdn.example/web.mp4', loop: true, muted: true }
+    });
+    expect(content).not.toBeNull();
+    expect(content!.buttons).toHaveLength(1);
+    expect(content!.buttons[0]!.label).toBe('Call to action');
+
+    const resolved = resolveWebPopup(content!);
+    expect(resolved.layout).toBe('modal');
+    expect(resolved.size).toBe('lg');
+    expect(resolved.contentLevel).toBe(3);
+    expect(resolved.title).toContain('Gaming Weekend');
+    expect(resolved.body).toContain('gaming action');
+    expect(resolved.buttons).toHaveLength(1);
+    expect(resolved.showMedia).toBe(true);
+    expect(resolved.video?.url).toBe('https://cdn.example/web.mp4');
+    expect(resolved.image?.url).toBe('https://cdn.example/web.png');
+    expect(resolved.overlay).not.toBeNull();
+  });
+
   it('defaults fullscreen background to image from Web media when mobile media is absent', () => {
     const content = {
       version: 1 as const,
@@ -153,6 +210,38 @@ describe('web resolution & sample fixtures', () => {
     expect(resolveWebLayout({ layout: 'modal', webLayout: 'imageOnly' })).toBe('modal');
     expect(resolveWebLayout({ layout: 'imageOnly', webLayout: 'modal' })).toBe('modal');
     expect(resolveWebLayout({ layout: 'imageOnly' })).toBe('imageOnly');
+    expect(
+      resolveWebLayout({
+        layout: 'imageOnly',
+        webVideo: { url: 'https://cdn.example/web.mp4', loop: true, muted: true }
+      })
+    ).toBe('modal');
+    expect(
+      resolveWebLayout({ layout: 'imageOnly', webLayout: 'imageOnly' })
+    ).toBe('imageOnly');
+  });
+
+  it('infers Web modal parse rules when webLayout is omitted but Web media is present', () => {
+    const content = parsePopupContent({
+      version: 1,
+      layout: 'imageOnly',
+      size: 'lg',
+      title: 'Weekend headline',
+      body: 'Weekend body',
+      buttons: [{ label: 'Go', style: 'primary', action: { type: 'dismiss' } }],
+      image: { url: 'https://cdn.example/mobile-portrait.png' },
+      webVideo: { url: 'https://cdn.example/web-landscape.mp4', loop: true, muted: true },
+      webImage: { url: 'https://cdn.example/web-landscape.png', alt: 'web' }
+    });
+    expect(content).not.toBeNull();
+    expect(content!.title).toBe('Weekend headline');
+    expect(content!.buttons).toHaveLength(1);
+
+    const resolved = resolveWebPopup(content!);
+    expect(resolved.layout).toBe('modal');
+    expect(resolved.video?.url).toBe('https://cdn.example/web-landscape.mp4');
+    expect(resolved.image?.url).toBe('https://cdn.example/web-landscape.png');
+    expect(resolved.title).toBe('Weekend headline');
   });
 
   it('resolveWebPopup uses image-only layout without copy or buttons', () => {

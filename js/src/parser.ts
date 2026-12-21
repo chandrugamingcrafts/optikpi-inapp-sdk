@@ -364,10 +364,38 @@ function parseDelivery(value: unknown): PopupDelivery | undefined {
  * is not present at the top level.
  */
 function unwrapPopupEnvelope(value: unknown): unknown {
-  if (isRecord(value) && value.layout === undefined && isRecord(value.popup)) {
+  if (!isRecord(value) || value.layout !== undefined) {
+    return value;
+  }
+  if (isRecord(value.popup)) {
     return value.popup;
   }
+  if (isRecord(value.content)) {
+    return value.content;
+  }
   return value;
+}
+
+function jsonHasWebModalConfiguration(
+  json: Record<string, unknown>,
+  layout: PopupLayout,
+  webLayout: 'modal' | 'imageOnly' | undefined
+): boolean {
+  if (layout !== 'imageOnly') return false;
+  if (webLayout === 'modal') return true;
+  if (webLayout === 'imageOnly') return false;
+  const webImageUrl = isRecord(json.webImage) ? asString(json.webImage.url) : undefined;
+  const webVideoUrl = isRecord(json.webVideo) ? asString(json.webVideo.url) : undefined;
+  const webSize = asString(json.webSize);
+  const rawWebContentLevel = json.webContentLevel;
+  const hasWebContentLevel =
+    rawWebContentLevel === 1 || rawWebContentLevel === 2 || rawWebContentLevel === 3;
+  return Boolean(
+    (webImageUrl && webImageUrl.length > 0) ||
+      (webVideoUrl && webVideoUrl.length > 0) ||
+      webSize ||
+      hasWebContentLevel
+  );
 }
 
 /**
@@ -408,10 +436,15 @@ export function parsePopupContent(input: unknown): PopupContent | null {
         : spec.positions[0]!;
   }
 
+  const webLayout: 'modal' | 'imageOnly' | undefined =
+    json.webLayout === 'modal' || json.webLayout === 'imageOnly' ? json.webLayout : undefined;
+  const imageOnlyUsesWebModal = jsonHasWebModalConfiguration(json, layout, webLayout);
+  const maxButtons = imageOnlyUsesWebModal ? LAYOUT_SPECS.modal.maxButtons : spec.maxButtons;
+
   const rawButtons = Array.isArray(json.buttons) ? json.buttons : [];
   const buttons: PopupButton[] = [];
   for (let i = 0; i < rawButtons.length; i++) {
-    if (buttons.length >= spec.maxButtons) break;
+    if (buttons.length >= maxButtons) break;
     const parsed = parseButton(rawButtons[i], i);
     if (parsed) {
       buttons.push(parsed);
@@ -426,13 +459,9 @@ export function parsePopupContent(input: unknown): PopupContent | null {
     }
   }
 
-  const webLayout: 'modal' | 'imageOnly' | undefined =
-    json.webLayout === 'modal' || json.webLayout === 'imageOnly' ? json.webLayout : undefined;
-
   const image = parseImage(json.image);
   const video = parseVideo(json.video);
-  const preservesTextForWebModal =
-    spec.hasText || resolveWebLayout({ layout, webLayout }) === 'modal';
+  const preservesTextForWebModal = spec.hasText || imageOnlyUsesWebModal;
   const title = preservesTextForWebModal ? asString(json.title) : undefined;
   const body = preservesTextForWebModal ? asString(json.body) : undefined;
   const close = parseClose(json.close);
@@ -565,22 +594,43 @@ export function parseFetchResponse(json: unknown): PopupFetchResult {
   return { popups, nextCheckAfterSec };
 }
 
+type WebLayoutInput = Pick<
+  PopupContent,
+  'layout' | 'webLayout' | 'webImage' | 'webVideo' | 'webSize' | 'webContentLevel'
+>;
+
+/**
+ * True when the Web tab in the editor configured modal-style fields on a mobile image-only row.
+ * Used when `webLayout` is omitted from persisted JSON but Web media/size/placement are present.
+ */
+export function hasWebModalConfiguration(content: WebLayoutInput): boolean {
+  if (content.webLayout === 'modal') return true;
+  if (content.webLayout === 'imageOnly') return false;
+  return Boolean(
+    content.webImage?.url ||
+      content.webVideo?.url ||
+      content.webSize ||
+      content.webContentLevel !== undefined
+  );
+}
+
 /**
  * Layout rendered on Web — mirrors `optikpi_app_next` `resolveWebLayout`.
  */
-export function resolveWebLayout(
-  content: Pick<PopupContent, 'layout' | 'webLayout'>
-): 'modal' | 'imageOnly' {
+export function resolveWebLayout(content: WebLayoutInput): 'modal' | 'imageOnly' {
   if (content.webLayout === 'modal') {
     return 'modal';
   }
   if (content.layout !== 'imageOnly' && content.webLayout === 'imageOnly') {
     return 'modal';
   }
-  if (content.webLayout === 'imageOnly' || content.layout === 'imageOnly') {
+  if (content.webLayout === 'imageOnly') {
     return 'imageOnly';
   }
-  return content.webLayout ?? 'modal';
+  if (content.layout === 'imageOnly') {
+    return hasWebModalConfiguration(content) ? 'modal' : 'imageOnly';
+  }
+  return 'modal';
 }
 
 /**
@@ -743,8 +793,14 @@ export function resolveMediaPlacement(
   if (content.mediaPlacement === 'background' || content.mediaPlacement === 'modal') {
     return content.mediaPlacement;
   }
+  const layoutForPlacement =
+    channel === 'web' &&
+    content.layout === 'imageOnly' &&
+    resolveWebLayout(content) === 'modal'
+      ? 'modal'
+      : content.layout;
   if (
-    (content.layout === 'fullscreen' || content.layout === 'modal') &&
+    (layoutForPlacement === 'fullscreen' || layoutForPlacement === 'modal') &&
     content.fullscreenBackground == null &&
     content.overlay == null
   ) {

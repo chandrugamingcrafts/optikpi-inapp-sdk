@@ -6,6 +6,7 @@ import type { StorageAdapter } from '../src/storage';
 import sampleFullscreenGif from './fixtures/sample-fullscreen-gif.json';
 import sampleLegacyStackedModal from './fixtures/sample-legacy-stacked-modal.json';
 import sampleModalVideo from './fixtures/sample-modal-video.json';
+import gamingWeekendWebModal from './fixtures/gaming-weekend-imageOnly-web-modal.json';
 
 /** Marks popup 2.0 full-bleed Web modal (not legacy stacked band). */
 function fullBleedWebModalFields() {
@@ -695,6 +696,49 @@ describe('Modal renderer (Shadow DOM)', () => {
     handle.destroy();
     expect(document.activeElement).toBe(trigger);
     trigger.remove();
+  });
+
+  it('renders mobile imageOnly + webLayout modal as Web modal (not portrait image-only)', () => {
+    const content = parsePopupContent(gamingWeekendWebModal);
+    expect(content).not.toBeNull();
+    expect(content!.buttons).toHaveLength(1);
+
+    const resolved = resolveWebPopup(content!);
+    expect(resolved.layout).toBe('modal');
+    expect(resolved.size).toBe('lg');
+    expect(resolved.showMedia).toBe(true);
+    expect(resolved.title).toContain('Gaming Weekend');
+    expect(resolved.video?.url).toContain('Video_1440x1000.mp4');
+    expect(resolved.image?.url).toContain('Image_1440x1000.png');
+    expect(resolved.image?.url).not.toContain('1080x1350');
+
+    const handle = renderWebPopup(resolved, {
+      onButtonClick: vi.fn(),
+      onImageTap: vi.fn(),
+      onDismiss: vi.fn()
+    });
+    const modal = queryModalRoot(handle.shadowRoot);
+    expect(modal?.getAttribute('data-layout')).toBeNull();
+    expect(modal?.getAttribute('data-size')).toBe('lg');
+    expect(handle.shadowRoot.querySelector('[data-testid="optikpi-title"]')?.textContent).toContain(
+      'Gaming Weekend'
+    );
+    expect(handle.shadowRoot.querySelector('[data-testid="optikpi-video"]')).not.toBeNull();
+    expect(handle.shadowRoot.querySelector('[data-testid="optikpi-buttons"]')).not.toBeNull();
+    expect(handle.shadowRoot.querySelector('[data-layout="imageOnly"]')).toBeNull();
+
+    handle.destroy();
+  });
+
+  it('showTest uses Web modal for gaming-weekend sendTest JSON', () => {
+    const sdk = new OptikpiInAppController();
+    const handle = sdk.showTest(gamingWeekendWebModal);
+    expect(handle).not.toBeNull();
+    expect(handle!.shadowRoot.querySelector('[data-testid="optikpi-modal"]')).not.toBeNull();
+    expect(handle!.shadowRoot.querySelector('[data-testid="optikpi-title"]')).not.toBeNull();
+    expect(handle!.shadowRoot.querySelector('[data-testid="optikpi-video"]')).not.toBeNull();
+    expect(handle!.shadowRoot.querySelector('[data-layout="imageOnly"]')).toBeNull();
+    sdk.logout();
   });
 
   it('renders image-only layout with close, tappable media, and lg 16:9 aspect', () => {
