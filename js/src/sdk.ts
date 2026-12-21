@@ -4,6 +4,7 @@ import { parsePopupContent, resolveWebPopup } from './parser';
 import { readPlayerTokenClaims } from './playerToken';
 import { renderWebPopup, type ModalHandle } from './renderer';
 import { EventQueue, ShownStore, type StorageAdapter } from './storage';
+import { isAllowedNavigationUrl } from './urlSafety';
 import type {
   InAppPopup,
   OptikpiActionEvent,
@@ -665,6 +666,10 @@ export class OptikpiInAppController {
 
   private openUrl(url: string, openInNewTab: boolean): void {
     if (!url) return;
+    if (!isAllowedNavigationUrl(url)) {
+      logWarn('blocked navigation to disallowed URL scheme');
+      return;
+    }
     if (openInNewTab) {
       this.win.open(url, '_blank', 'noopener,noreferrer');
     } else {

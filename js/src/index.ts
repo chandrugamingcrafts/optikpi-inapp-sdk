@@ -23,6 +23,7 @@ export {
 } from './parser';
 
 export { readPlayerTokenClaims } from './playerToken';
+export { isAllowedNavigationUrl } from './urlSafety';
 export { clampNextCheckAfterSec, PopupClient, PopupHttpError } from './client';
 export { EventQueue, ShownStore, createSafeStorage } from './storage';
 export type { StorageAdapter, EventQueueOptions, ShownClaimResult } from './storage';

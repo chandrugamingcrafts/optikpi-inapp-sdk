@@ -83,7 +83,7 @@ function mutationLockIsExpired(value: string | null): boolean {
 
 /** Acquire only when the lock is missing/expired and still matches the observed snapshot (CAS). */
 function tryAcquireMutationLock(storage: StorageAdapter, token: string): boolean {
-  for (let attempt = 0; attempt < 4; attempt++) {
+  for (let attempt = 0; attempt < 8; attempt++) {
     const observed = storage.getItem(MUTATION_LOCK_KEY);
     if (!mutationLockIsExpired(observed)) {
       return false;
@@ -92,11 +92,30 @@ function tryAcquireMutationLock(storage: StorageAdapter, token: string): boolean
       continue;
     }
     storage.setItem(MUTATION_LOCK_KEY, token);
-    if (storage.getItem(MUTATION_LOCK_KEY) === token) {
-      return true;
+    if (storage.getItem(MUTATION_LOCK_KEY) !== token) {
+      continue;
     }
+    return true;
   }
   return false;
+}
+
+/** True while this tab holds the storage mutex and still owns the persisted lock token. */
+function holdsMutationLock(storage: StorageAdapter): boolean {
+  return (
+    tabMutationDepth > 0 &&
+    tabMutationToken !== null &&
+    storage.getItem(MUTATION_LOCK_KEY) === tabMutationToken
+  );
+}
+
+function assertHoldsMutationLock(storage: StorageAdapter): void {
+  if (tabMutationDepth === 0) {
+    return;
+  }
+  if (!holdsMutationLock(storage)) {
+    throw new StorageLockBusy();
+  }
 }
 
 function releaseMutationLock(storage: StorageAdapter, token: string): void {
@@ -124,12 +143,26 @@ function withSyncStorageLock<T>(storage: StorageAdapter, fn: () => T, onBusy?: (
       }
       if (storage.getItem(MUTATION_LOCK_KEY) !== token) {
         sawBusy = true;
+        try {
+          releaseMutationLock(storage, token);
+        } catch {
+          // Best-effort.
+        }
         continue;
       }
       tabMutationDepth += 1;
       tabMutationToken = token;
       try {
+        if (storage.getItem(MUTATION_LOCK_KEY) !== token) {
+          throw new StorageLockBusy();
+        }
         return fn();
+      } catch (error) {
+        if (error instanceof StorageLockBusy) {
+          sawBusy = true;
+          continue;
+        }
+        throw error;
       } finally {
         tabMutationDepth -= 1;
         if (tabMutationDepth === 0) {
@@ -141,7 +174,11 @@ function withSyncStorageLock<T>(storage: StorageAdapter, fn: () => T, onBusy?: (
           // Unlock best-effort; persistence helpers already tolerate write failures.
         }
       }
-    } catch {
+    } catch (error) {
+      if (error instanceof StorageLockBusy) {
+        sawBusy = true;
+        continue;
+      }
       // Mutex unavailable — continue without exclusive locking.
       return fn();
     }
@@ -774,6 +811,7 @@ export class EventQueue {
         () => {
           // Retry-merge: if another tab overwrote between our write and verify, fold again.
           for (let attempt = 0; attempt < 16; attempt++) {
+            assertHoldsMutationLock(this.storage);
             const tracked = this.readTracked();
             if (tracked.includes(dedupeKey)) {
               return false;
@@ -784,6 +822,7 @@ export class EventQueue {
               return true;
             }
 
+            assertHoldsMutationLock(this.storage);
             if (!this.writeQueue([...queue, record])) {
               logDebug(`enqueue could not persist ${event.type} ${event.trackingId}`);
               if (options?.onMutexBusy === 'keepaliveOrphan') {

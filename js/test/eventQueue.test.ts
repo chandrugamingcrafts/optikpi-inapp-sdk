@@ -37,6 +37,33 @@ describe('EventQueue', () => {
     vi.useRealTimers();
   });
 
+  it('retries enqueue after losing lock ownership mid-mutation', () => {
+    vi.useRealTimers();
+    const backing = createMemoryStorage();
+    let stealLockOnQueueWrite = true;
+    const storage: StorageAdapter = {
+      getItem: (k) => backing.getItem(k),
+      setItem: (k, v) => {
+        backing.setItem(k, v);
+        if (k === EventQueue.QUEUE_KEY && stealLockOnQueueWrite) {
+          stealLockOnQueueWrite = false;
+          backing.removeItem('optikpi_inapp.lock');
+        }
+      },
+      removeItem: (k) => backing.removeItem(k)
+    };
+    const queue = new EventQueue({ storage });
+    const owner = { workspaceId: ctxPlayer1.workspaceId, playerId: ctxPlayer1.playerId };
+    expect(
+      queue.enqueue(
+        { trackingId: 'trk_lock_retry', type: 'click', at: '2026-10-28T09:20:02.000Z' },
+        owner
+      )
+    ).toBe(true);
+    expect(queue.size).toBe(1);
+    vi.useFakeTimers();
+  });
+
   it('deduplicates by (trackingId, type) and allows different types for same trackingId', () => {
     const storage = createMemoryStorage();
     const queue = new EventQueue({ storage });

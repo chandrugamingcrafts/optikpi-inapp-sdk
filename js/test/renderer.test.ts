@@ -293,6 +293,43 @@ describe('Modal renderer (Shadow DOM)', () => {
     sdk.logout();
   });
 
+  it('does not open disallowed URL schemes from webAction or webTapAction', () => {
+    const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null);
+    const sdk = new OptikpiInAppController({ storage: createMemoryStorage() });
+
+    const handle = sdk.showTest({
+      version: 1,
+      layout: 'modal',
+      size: 'md',
+      buttons: [
+        {
+          label: 'Run',
+          style: 'primary',
+          action: { type: 'url', value: 'https://safe.example' },
+          webAction: { type: 'url', value: 'javascript:alert(1)' }
+        }
+      ]
+    })!;
+
+    handle.shadowRoot.querySelector<HTMLButtonElement>('[data-testid="optikpi-button-0"]')!.click();
+    expect(openSpy).not.toHaveBeenCalled();
+
+    const handle2 = sdk.showTest({
+      version: 1,
+      layout: 'modal',
+      size: 'md',
+      image: {
+        url: 'https://cdn.example/banner.png',
+        webTapAction: { type: 'url', value: 'javascript:alert(1)' }
+      },
+      buttons: []
+    })!;
+
+    handle2.shadowRoot.querySelector<HTMLElement>('[data-testid="optikpi-image"]')!.click();
+    expect(openSpy).not.toHaveBeenCalled();
+    openSpy.mockRestore();
+  });
+
   it('wraps long title and body and keeps them visible inside a scrollable content region', () => {
     const longTitle =
       'Your headline here with enough words to wrap across multiple lines in a narrow modal';
