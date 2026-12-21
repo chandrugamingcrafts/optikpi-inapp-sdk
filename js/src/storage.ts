@@ -434,8 +434,7 @@ export class ShownStore {
     const exp = this.expiryMillis(expiresAt);
     try {
       for (let attempt = 0; attempt < 8; attempt++) {
-        const entries = this.readEntries();
-        this.pruneEntries(entries);
+        const entries = this.readPruneMaybePersist();
         if (entries.has(id)) {
           this.cancelPendingRelease(id);
           this.cache = new Set(this.entryIds(entries));
@@ -443,8 +442,7 @@ export class ShownStore {
         }
         if (!this.tryAcquireClaim(claimKey, token)) continue;
         try {
-          const latest = this.readEntries();
-          this.pruneEntries(latest);
+          const latest = this.readPruneMaybePersist();
           if (latest.has(id)) {
             this.cancelPendingRelease(id);
             this.cache = new Set(this.entryIds(latest));
@@ -976,11 +974,18 @@ export class EventQueue {
       this.debounceTimer = null;
       // Honors authPaused / logout that happened after the debounce was scheduled.
       if (isEligible && !isEligible()) return;
-      void this.flush(client, scheduledContext, undefined, isEligible).catch((error: unknown) => {
-        if (error instanceof PopupHttpError && error.isAuthFailure) {
-          onAuthFailure?.(scheduledContext);
+      const notifyAuthFailure = onAuthFailure
+        ? (_error: PopupHttpError) => {
+            onAuthFailure(scheduledContext);
+          }
+        : undefined;
+      void this.flush(client, scheduledContext, undefined, isEligible, notifyAuthFailure).catch(
+        (error: unknown) => {
+          if (error instanceof PopupHttpError && error.isAuthFailure) {
+            onAuthFailure?.(scheduledContext);
+          }
         }
-      });
+      );
     }, this.debounceMs);
   }
 

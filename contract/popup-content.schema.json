@@ -169,9 +169,30 @@
     {
       "if": { "properties": { "layout": { "const": "imageOnly" } } },
       "then": {
-        "description": "The builder can leave a title and body on content switched to imageOnly. SDKs don't draw them.",
-        "properties": { "size": { "enum": ["md", "lg", "iab_300x250"] }, "buttons": { "maxItems": 0 } },
-        "not": { "anyOf": [{ "required": ["position"] }, { "required": ["autoDismissSec"] }] }
+        "description": "Native mobile SDKs draw imageOnly without text or CTAs. The Web SDK may render a modal when webLayout is modal or Web-only fields are set; title, body, and up to two buttons are allowed for that path.",
+        "properties": { "size": { "enum": ["md", "lg", "iab_300x250"] } },
+        "not": { "anyOf": [{ "required": ["position"] }, { "required": ["autoDismissSec"] }] },
+        "allOf": [
+          {
+            "if": {
+              "anyOf": [
+                {
+                  "properties": { "webLayout": { "const": "modal" } },
+                  "required": ["webLayout"]
+                },
+                { "required": ["webImage"] },
+                { "required": ["webVideo"] },
+                { "required": ["webSize"] },
+                {
+                  "properties": { "webContentLevel": { "enum": [1, 2, 3] } },
+                  "required": ["webContentLevel"]
+                }
+              ]
+            },
+            "then": { "properties": { "buttons": { "maxItems": 2 } } },
+            "else": { "properties": { "buttons": { "maxItems": 0 } } }
+          }
+        ]
       }
     }
   ],

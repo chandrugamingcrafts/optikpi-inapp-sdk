@@ -994,6 +994,26 @@ describe('storage lock resilience', () => {
     expect(queue.size).toBe(1);
   });
 
+  it('forwards onAuthFailure when a debounced flush receives 403', async () => {
+    vi.useFakeTimers();
+    const storage = createMemoryStorage();
+    const queue = new EventQueue({ storage, debounceMs: 2000 });
+    const fetchMock = vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response('', { status: 403 }));
+    const client = new PopupClient(fetchMock);
+    let authNotified = false;
+    queue.enqueue(
+      { trackingId: 'trk_auth_debounce', type: 'dismiss', at: '2026-10-28T09:20:01.000Z' },
+      ctxPlayer1
+    );
+    queue.scheduleFlush(client, ctxPlayer1, () => {
+      authNotified = true;
+    });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(fetchMock).toHaveBeenCalled();
+    expect(authNotified).toBe(true);
+    vi.useRealTimers();
+  });
+
   it('skips a scheduled flush when isEligible returns false after auth pause', async () => {
     vi.useFakeTimers();
     const storage = createMemoryStorage();
@@ -1672,6 +1692,29 @@ describe('ShownStore cross-tab sync', () => {
     await queue.flush(client, ctxPlayer1);
     expect(queue.size).toBe(0);
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('wins claim after has() hid an id with a durable release intent while the mutex was busy', () => {
+    const backing = createMemoryStorage();
+    backing.setItem(ShownStore.STORAGE_KEY, JSON.stringify(['pop_reopen']));
+    backing.setItem(ShownStore.RELEASE_INTENTS_KEY, JSON.stringify(['pop_reopen']));
+    let lockBusy = true;
+    const lockHeldAt = Date.now();
+    const storage: StorageAdapter = {
+      getItem: (k) => {
+        if (k === 'optikpi_inapp.lock' && lockBusy) return `${lockHeldAt}-busy`;
+        return backing.getItem(k);
+      },
+      setItem: (k, v) => backing.setItem(k, v),
+      removeItem: (k) => backing.removeItem(k)
+    };
+    const store = new ShownStore(storage);
+    expect(store.has('pop_reopen')).toBe(false);
+    lockBusy = false;
+    expect(store.claimShown('pop_reopen')).toBe('won');
+    expect(backing.getItem(ShownStore.STORAGE_KEY) ?? '').toContain('pop_reopen');
+    expect(backing.getItem(ShownStore.RELEASE_INTENTS_KEY) ?? '').toBe('');
+    store.dispose();
   });
 
   it('applies a durable release intent after teardown when the mutex blocked release', () => {
