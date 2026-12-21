@@ -510,7 +510,7 @@ export function renderImageOnlyPopup(
 
   const onKeyDown = (event: KeyboardEvent) => {
     if (destroyed) return;
-    if (event.key === 'Escape' && popup.close.show) {
+    if (event.key === 'Escape') {
       event.preventDefault();
       callbacks.onDismiss();
       return;

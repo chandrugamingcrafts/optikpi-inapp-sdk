@@ -865,6 +865,7 @@ export class EventQueue {
                 });
                 return false;
               }
+              this.stageForegroundMemoryEvent(owner, event);
               this.scheduleEnqueueRetry(event, owner, flushHint);
               return false;
             }
@@ -873,6 +874,7 @@ export class EventQueue {
               continue;
             }
 
+            this.clearForegroundMemoryEvent(owner, event);
             this.writeTracked([...tracked, dedupeKey]);
             logDebug(`queued ${event.type} ${event.trackingId}`);
             return true;
@@ -971,6 +973,62 @@ export class EventQueue {
       event.type,
       event.buttonIndex ?? null
     ]);
+  }
+
+  /** Events that could not be persisted but must still be deliverable in foreground flush. */
+  private stageForegroundMemoryEvent(
+    owner: { workspaceId: string; playerId: string },
+    event: PopupEvent
+  ): void {
+    const key = this.enqueueRetryKey(event, owner);
+    const already = this.keepaliveOrphanEvents.some(
+      (item) =>
+        item.workspaceId === owner.workspaceId &&
+        item.playerId === owner.playerId &&
+        this.enqueueRetryKey(item.event, owner) === key
+    );
+    if (already) return;
+    this.keepaliveOrphanEvents.push({
+      workspaceId: owner.workspaceId,
+      playerId: owner.playerId,
+      event
+    });
+  }
+
+  private clearForegroundMemoryEvent(
+    owner: { workspaceId: string; playerId: string },
+    event: PopupEvent
+  ): void {
+    const key = this.enqueueRetryKey(event, owner);
+    this.keepaliveOrphanEvents = this.keepaliveOrphanEvents.filter(
+      (item) =>
+        !(
+          item.workspaceId === owner.workspaceId &&
+          item.playerId === owner.playerId &&
+          this.enqueueRetryKey(item.event, owner) === key
+        )
+    );
+  }
+
+  private acknowledgeOrphanDelivery(context: RequestContext, events: PopupEvent[]): void {
+    if (events.length === 0) return;
+    const owner = { workspaceId: context.workspaceId, playerId: context.playerId };
+    for (const event of events) {
+      this.pendingEnqueueRetries.delete(this.enqueueRetryKey(event, owner));
+      this.clearForegroundMemoryEvent(owner, event);
+    }
+    try {
+      withSyncStorageLock(this.storage, () => {
+        const tracked = this.readTracked();
+        const additions = events
+          .map((event) => `${event.trackingId}:${event.type}`)
+          .filter((key) => !tracked.includes(key));
+        if (additions.length === 0) return;
+        this.writeTracked([...tracked, ...additions]);
+      });
+    } catch {
+      logDebug('could not persist tracked keys after memory-backed delivery');
+    }
   }
 
   private scheduleEnqueueRetry(
@@ -1231,6 +1289,7 @@ export class EventQueue {
         .sendEvents(context, orphanEvents, { ...options, keepalive: true, signal })
         .then(() => {
           this.clearOrphanHandoff(context, orphanEvents);
+          this.acknowledgeOrphanDelivery(context, orphanEvents);
         })
         .catch((error: unknown) => {
           this.clearOrphanHandoff(context, orphanEvents);
@@ -1249,54 +1308,74 @@ export class EventQueue {
     }
   }
 
+  private startKeepaliveQueueBatch(request: FlushRequest, batch: QueuedRecord[]): void {
+    const { client, context } = request;
+    const events = batch.map((item) => item.event);
+    for (const item of batch) {
+      this.inflightIds.add(item.id);
+      this.handedOffIds.add(item.id);
+    }
+    const sentIds = new Set(batch.map((item) => item.id));
+    void client
+      .sendEvents(context, events, { keepalive: true })
+      .then(() => {
+        try {
+          withSyncStorageLock(this.storage, () => this.commitQueueWithoutSentIds(sentIds));
+        } catch {
+          logDebug('keepalive remainder could not commit queue removal');
+        }
+      })
+      .catch((error: unknown) => {
+        for (const id of sentIds) this.handedOffIds.delete(id);
+        if (error instanceof PopupHttpError && error.isAuthFailure) {
+          if (this.keepaliveAuthIsObsolete(request)) {
+            logDebug('keepalive remainder auth failure ignored for obsolete context', error);
+            return;
+          }
+          logDebug(`keepalive remainder refused (${error.status}), pausing`);
+          request.onAuthFailure?.(error);
+          return;
+        }
+        logDebug('keepalive remainder failed, will retry later', error);
+      })
+      .finally(() => {
+        for (const id of sentIds) this.inflightIds.delete(id);
+      });
+  }
+
+  /**
+   * Synchronously starts keepalive POSTs for up to all bounded memory-backed queue batches.
+   * When `fixedList` is set (initial unload flush), every batch starts before yielding.
+   */
+  private dispatchKeepaliveQueueRecords(request: FlushRequest, fixedList?: QueuedRecord[]): void {
+    const { context } = request;
+    const maxBatches = this.queuePersistenceDurable ? 1 : Number.POSITIVE_INFINITY;
+    for (let dispatched = 0; dispatched < maxBatches; dispatched += 1) {
+      const extras = fixedList
+        ? fixedList.filter(
+            (item) =>
+              item.workspaceId === context.workspaceId &&
+              item.playerId === context.playerId &&
+              !this.handedOffIds.has(item.id)
+          )
+        : this.readQueue().filter(
+            (item) =>
+              this.eligibleForKeepaliveHandoff(item, context) && !this.handedOffIds.has(item.id)
+          );
+      const batch = extras.slice(0, this.batchSize);
+      if (batch.length === 0) return;
+      this.startKeepaliveQueueBatch(request, batch);
+      if (extras.length <= this.batchSize) return;
+    }
+  }
+
   /**
    * Synchronously starts a keepalive POST for queued events that are not already
    * in the in-flight batch, so unload does not depend on the pending request surviving.
    */
   private dispatchKeepaliveRemainder(request: FlushRequest): void {
-    const { client, context } = request;
     this.dispatchKeepaliveOrphanBatches(request);
-    const maxBatches = this.queuePersistenceDurable ? 1 : Number.POSITIVE_INFINITY;
-    for (let dispatched = 0; dispatched < maxBatches; dispatched += 1) {
-      const extras = this.readQueue().filter(
-        (item) =>
-          this.eligibleForKeepaliveHandoff(item, context) && !this.handedOffIds.has(item.id)
-      );
-      const batch = extras.slice(0, this.batchSize);
-      if (batch.length === 0) return;
-      const events = batch.map((item) => item.event);
-      for (const item of batch) {
-        this.inflightIds.add(item.id);
-        this.handedOffIds.add(item.id);
-      }
-      const sentIds = new Set(batch.map((item) => item.id));
-      void client
-        .sendEvents(context, events, { keepalive: true })
-        .then(() => {
-          try {
-            withSyncStorageLock(this.storage, () => this.commitQueueWithoutSentIds(sentIds));
-          } catch {
-            logDebug('keepalive remainder could not commit queue removal');
-          }
-        })
-        .catch((error: unknown) => {
-          for (const id of sentIds) this.handedOffIds.delete(id);
-          if (error instanceof PopupHttpError && error.isAuthFailure) {
-            if (this.keepaliveAuthIsObsolete(request)) {
-              logDebug('keepalive remainder auth failure ignored for obsolete context', error);
-              return;
-            }
-            logDebug(`keepalive remainder refused (${error.status}), pausing`);
-            request.onAuthFailure?.(error);
-            return;
-          }
-          logDebug('keepalive remainder failed, will retry later', error);
-        })
-        .finally(() => {
-          for (const id of sentIds) this.inflightIds.delete(id);
-        });
-      if (extras.length <= this.batchSize) return;
-    }
+    this.dispatchKeepaliveQueueRecords(request);
   }
 
   private async flushOnce(
@@ -1313,6 +1392,7 @@ export class EventQueue {
     );
     const shouldUseKeepalive = (): boolean =>
       this.preferKeepalive || options?.keepalive === true;
+    const request: FlushRequest = { client, context, options, isEligible, onAuthFailure };
 
     const sendAbort = new AbortController();
     this.inflightSendAbort = sendAbort;
@@ -1334,6 +1414,7 @@ export class EventQueue {
             signal: sendAbort.signal
           });
           this.clearOrphanHandoff(context, orphanEvents);
+          this.acknowledgeOrphanDelivery(context, orphanEvents);
         } catch (error) {
           this.clearOrphanHandoff(context, orphanEvents);
           this.restoreKeepaliveOrphans(context, orphanEvents);
@@ -1367,6 +1448,11 @@ export class EventQueue {
         return;
       }
 
+      if (shouldUseKeepalive() && !this.queuePersistenceDurable) {
+        this.dispatchKeepaliveQueueRecords(request, matching);
+        return;
+      }
+
       for (let start = 0; start < matching.length; start += this.batchSize) {
         if (isEligible && !isEligible()) {
           logDebug('event flush stopped between batches: session no longer eligible');
@@ -1374,7 +1460,13 @@ export class EventQueue {
         }
         const batch = matching
           .slice(start, start + this.batchSize)
-          .filter((item) => !this.inflightIds.has(item.id) && !this.handedOffIds.has(item.id));
+          .filter((item) => {
+            if (this.handedOffIds.has(item.id)) return false;
+            // Memory-backed queues may still have ids marked in-flight from a detached
+            // keepalive POST that has not settled; foreground flushes must retry them.
+            if (this.inflightIds.has(item.id) && this.queuePersistenceDurable) return false;
+            return true;
+          });
         if (batch.length === 0) continue;
         for (const item of batch) this.inflightIds.add(item.id);
         const sentIds = new Set(batch.map((item) => item.id));
@@ -1393,6 +1485,7 @@ export class EventQueue {
           await client.sendEvents(context, payload, sendOptions);
           if (orphansTaken.length > 0) {
             this.clearOrphanHandoff(context, orphansTaken);
+            this.acknowledgeOrphanDelivery(context, orphansTaken);
           }
         } catch (error) {
           if (orphansTaken.length > 0) {

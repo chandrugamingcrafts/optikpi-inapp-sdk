@@ -932,6 +932,82 @@ describe('EventQueue', () => {
     vi.useFakeTimers();
   });
 
+  it('starts every memory-backed keepalive batch on the initial unload flush', async () => {
+    vi.useRealTimers();
+    const storage = createMemoryStorage();
+    const queue = new EventQueue({ storage, batchSize: 50 });
+    for (let i = 0; i < 51; i += 1) {
+      queue.enqueue(
+        {
+          trackingId: `trk_init_keep_${i}`,
+          type: 'click',
+          at: '2026-10-28T09:20:02.000Z',
+          buttonIndex: 0
+        },
+        ctxPlayer1
+      );
+    }
+
+    const fetchMock = vi.fn<typeof globalThis.fetch>().mockImplementation((_, init) => {
+      expect(init?.keepalive).toBe(true);
+      return Promise.resolve(new Response(null, { status: 204 }));
+    });
+    const client = new PopupClient(fetchMock);
+
+    await queue.flush(client, ctxPlayer1, { keepalive: true });
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const sentIds = new Set(
+      fetchMock.mock.calls.flatMap((call) => {
+        const body = JSON.parse(call[1]?.body as string) as { events: PopupEvent[] };
+        return body.events.map((event) => event.trackingId);
+      })
+    );
+    expect(sentIds.size).toBe(51);
+    expect(sentIds.has('trk_init_keep_50')).toBe(true);
+    vi.useFakeTimers();
+  });
+
+  it('delivers write-failed events on an ordinary foreground flush', async () => {
+    vi.useRealTimers();
+    let failQueue = true;
+    const data = new Map<string, string>();
+    const storage: StorageAdapter = {
+      getItem: (k) => data.get(k) ?? null,
+      setItem: (k, v) => {
+        if (failQueue && k === EventQueue.QUEUE_KEY) {
+          throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+        }
+        data.set(k, v);
+      },
+      removeItem: (k) => {
+        data.delete(k);
+      }
+    };
+    const queue = new EventQueue({ storage });
+    const click: PopupEvent = {
+      trackingId: 'trk_quota_foreground',
+      type: 'click',
+      at: '2026-10-28T09:20:05.000Z',
+      buttonIndex: 0
+    };
+    const fetchMock = vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response(null, { status: 204 }));
+    const client = new PopupClient(fetchMock);
+
+    expect(queue.enqueue(click, ctxPlayer1)).toBe(false);
+    expect(queue.size).toBe(0);
+
+    await queue.flush(client, ctxPlayer1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const body = JSON.parse(fetchMock.mock.calls[0]?.[1]?.body as string) as { events: PopupEvent[] };
+    expect(body.events.some((event) => event.trackingId === 'trk_quota_foreground')).toBe(true);
+
+    failQueue = false;
+    vi.useFakeTimers();
+    await vi.advanceTimersByTimeAsync(50);
+    expect(queue.enqueue(click, ctxPlayer1)).toBe(false);
+  });
+
   it('surfaces a keepalive remainder 401 after the overlapped post succeeds', async () => {
     const storage = createMemoryStorage();
     const queue = new EventQueue({ storage });
@@ -1526,7 +1602,7 @@ describe('ShownStore cross-tab sync', () => {
     await queue.flush(client, ctxPlayer1, { keepalive: true });
     await queue.flush(client, ctxPlayer1, { keepalive: true });
 
-    expect(calls).toBe(4);
+    expect(calls).toBe(3);
     const clickBody = fetchMock.mock.calls
       .map((call) => JSON.parse(call[1]?.body as string) as { events: PopupEvent[] })
       .find((body) => body.events.some((e) => e.type === 'click'));

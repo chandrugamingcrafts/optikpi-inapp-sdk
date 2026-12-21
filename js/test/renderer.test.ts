@@ -1017,4 +1017,28 @@ describe('Modal renderer (Shadow DOM)', () => {
     expect(modal.style.aspectRatio).toBe('4 / 5');
     handle.destroy();
   });
+
+  it('dismisses image-only on Escape when the close icon is hidden', () => {
+    const onDismiss = vi.fn();
+    const resolved = resolveWebPopup(
+      parsePopupContent({
+        version: 1,
+        layout: 'imageOnly',
+        size: 'md',
+        image: { url: 'https://cdn.example/promo.png', alt: 'Promo' },
+        buttons: [],
+        close: { show: false, position: 'topRight', tapOutsideToClose: true }
+      })!
+    );
+    const handle = renderImageOnlyPopup(resolved, {
+      onButtonClick: vi.fn(),
+      onImageTap: vi.fn(),
+      onDismiss
+    });
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+
+    handle.destroy();
+  });
 });
