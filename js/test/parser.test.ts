@@ -180,6 +180,38 @@ describe('web resolution & sample fixtures', () => {
     expect(resolved.overlay).not.toBeNull();
   });
 
+  it('parses webMediaPlacement and resolves Web separately from mobile mediaPlacement', () => {
+    const content = parsePopupContent({
+      version: 1,
+      layout: 'fullscreen',
+      size: 'lg',
+      title: 'Headline',
+      mediaPlacement: 'background',
+      webMediaPlacement: 'modal',
+      overlay: {
+        mode: 'solid',
+        color: '#000000',
+        css: 'rgba(0,0,0,0.5)'
+      },
+      buttons: [],
+      close: { show: true, position: 'topRight', tapOutsideToClose: true },
+      theme: {
+        background: '#FFFFFF',
+        text: '#101828',
+        primary: '#7F56D9',
+        overlayOpacity: 0.5,
+        radius: 0
+      }
+    });
+    expect(content).not.toBeNull();
+    expect(content!.webMediaPlacement).toBe('modal');
+    expect(content!.mediaPlacement).toBe('background');
+    expect(resolveMediaPlacement(content!, 'mobile')).toBe('background');
+    expect(resolveMediaPlacement(content!, 'web')).toBe('modal');
+    expect(usesDisplayedFullBleedBackgroundMedia(content!, 'web')).toBe(false);
+    expect(usesLegacyStackedPopupForLayout(content!, 'modal', 'web')).toBe(true);
+  });
+
   it('defaults fullscreen background to image from Web media when mobile media is absent', () => {
     const content = {
       version: 1 as const,

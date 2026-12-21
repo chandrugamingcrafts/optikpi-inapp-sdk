@@ -154,7 +154,10 @@ export type PopupContent = {
   autoDismissSec?: number;
   mergeTags?: string[];
   delivery?: PopupDelivery;
+  /** Android / iOS: full-bleed vs in-card media band. */
   mediaPlacement?: PopupMediaPlacement;
+  /** Web SDK: same choices as `mediaPlacement`, independent of mobile. */
+  webMediaPlacement?: PopupMediaPlacement;
   fullscreenBackground?: PopupFullscreenBackground;
   overlay?: PopupOverlay;
   contentLevel?: PopupContentLevel;

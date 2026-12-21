@@ -476,6 +476,11 @@ export function parsePopupContent(input: unknown): PopupContent | null {
       ? json.mediaPlacement
       : undefined;
 
+  const webMediaPlacement: PopupMediaPlacement | undefined =
+    json.webMediaPlacement === 'background' || json.webMediaPlacement === 'modal'
+      ? json.webMediaPlacement
+      : undefined;
+
   const fullscreenBackground: PopupFullscreenBackground | undefined =
     json.fullscreenBackground === 'image' || json.fullscreenBackground === 'color'
       ? json.fullscreenBackground
@@ -522,6 +527,7 @@ export function parsePopupContent(input: unknown): PopupContent | null {
   if (mergeTags !== undefined) content.mergeTags = mergeTags;
   if (delivery !== undefined) content.delivery = delivery;
   if (mediaPlacement !== undefined) content.mediaPlacement = mediaPlacement;
+  if (webMediaPlacement !== undefined) content.webMediaPlacement = webMediaPlacement;
   if (fullscreenBackground !== undefined) content.fullscreenBackground = fullscreenBackground;
   if (overlay !== undefined) content.overlay = overlay;
   if (contentLevel !== undefined) content.contentLevel = contentLevel;
@@ -779,6 +785,35 @@ export function isMobileIabFixedSizeModal(content: PopupContent): boolean {
   return content.layout === 'modal' && content.size === 'iab_300x250';
 }
 
+function resolveExplicitMediaPlacement(
+  placement: PopupMediaPlacement | undefined
+): PopupMediaPlacement | undefined {
+  if (placement === 'background' || placement === 'modal') {
+    return placement;
+  }
+  return undefined;
+}
+
+/** Infers placement for rows saved before `mediaPlacement` / `webMediaPlacement` existed. */
+function inferLegacySharedMediaPlacement(content: PopupContent): PopupMediaPlacement {
+  if (
+    (content.layout === 'fullscreen' || content.layout === 'modal') &&
+    content.fullscreenBackground == null &&
+    content.overlay == null
+  ) {
+    return 'modal';
+  }
+  return 'background';
+}
+
+/** Infers Web placement when `webMediaPlacement` was never set (pre–Web-tab creatives). */
+function inferLegacyWebMediaPlacement(content: PopupContent): PopupMediaPlacement {
+  if (content.overlay == null && content.fullscreenBackground == null) {
+    return 'modal';
+  }
+  return 'background';
+}
+
 /**
  * Resolves whether image/video fills the popup or stays in the card band.
  * Older rows with no placement keep card placement when they also have no background fields.
@@ -790,23 +825,22 @@ export function resolveMediaPlacement(
   if (channel === 'mobile' && isMobileIabFixedSizeModal(content)) {
     return 'modal';
   }
-  if (content.mediaPlacement === 'background' || content.mediaPlacement === 'modal') {
-    return content.mediaPlacement;
+  if (channel === 'web') {
+    const webExplicit = resolveExplicitMediaPlacement(content.webMediaPlacement);
+    if (webExplicit) {
+      return webExplicit;
+    }
+    const sharedExplicit = resolveExplicitMediaPlacement(content.mediaPlacement);
+    if (sharedExplicit) {
+      return sharedExplicit;
+    }
+    return inferLegacyWebMediaPlacement(content);
   }
-  const layoutForPlacement =
-    channel === 'web' &&
-    content.layout === 'imageOnly' &&
-    resolveWebLayout(content) === 'modal'
-      ? 'modal'
-      : content.layout;
-  if (
-    (layoutForPlacement === 'fullscreen' || layoutForPlacement === 'modal') &&
-    content.fullscreenBackground == null &&
-    content.overlay == null
-  ) {
-    return 'modal';
+  const mobileExplicit = resolveExplicitMediaPlacement(content.mediaPlacement);
+  if (mobileExplicit) {
+    return mobileExplicit;
   }
-  return 'background';
+  return inferLegacySharedMediaPlacement(content);
 }
 
 /** True when media sits in a card band above copy for the given layout (Web uses `modal` for checks). */
