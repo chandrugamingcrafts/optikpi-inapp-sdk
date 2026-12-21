@@ -484,6 +484,7 @@ describe('Modal renderer (Shadow DOM)', () => {
         overlayOpacity: 0.5,
         radius: 16
       },
+      mediaPlacement: 'background',
       overlay: { mode: 'solid', color: '#000000', opacity: 1 },
       image: { url: 'https://cdn.example/missing.png', alt: 'gone' },
       buttons: [{ label: 'Primary', style: 'primary', action: { type: 'dismiss' } }]

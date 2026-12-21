@@ -808,6 +808,18 @@ function inferLegacySharedMediaPlacement(content: PopupContent): PopupMediaPlace
 
 /** Infers Web placement when `webMediaPlacement` was never set (pre–Web-tab creatives). */
 function inferLegacyWebMediaPlacement(content: PopupContent): PopupMediaPlacement {
+  if (content.webMediaPlacement === 'background' || content.mediaPlacement === 'background') {
+    return 'background';
+  }
+  if (content.layout === 'fullscreen') {
+    return content.fullscreenBackground === 'color' ? 'modal' : 'background';
+  }
+  if (content.fullscreenBackground === 'image') {
+    return 'background';
+  }
+  if (content.layout === 'modal' && resolveWebLayout(content) === 'modal') {
+    return 'modal';
+  }
   if (content.overlay == null && content.fullscreenBackground == null) {
     return 'modal';
   }
@@ -956,7 +968,9 @@ export function resolveWebPopup(content: PopupContent): ResolvedWebPopup {
     };
   }
 
-  const legacyStacked = usesLegacyStackedPopupForLayout(content, 'modal', 'web');
+  const legacyStacked =
+    usesLegacyStackedPopupForLayout(content, 'modal', 'web') &&
+    content.fullscreenBackground !== 'color';
   const showMedia = usesDisplayedFullBleedBackgroundMedia(content, 'web');
   const resolvedContentLevel = legacyStacked ? 3 : resolveWebContentLevel(content);
 

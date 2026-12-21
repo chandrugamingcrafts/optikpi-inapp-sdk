@@ -24,13 +24,6 @@ const MODAL_WIDTH_PX: Record<WebModalSize, number> = WEB_SDK_MODAL_WIDTH_PX;
 
 const MODAL_MIN_HEIGHT_PX: Record<WebModalSize, number> = WEB_SDK_MODAL_MIN_HEIGHT_PX;
 
-/** Top media band for legacy stacked Web modals — keep in sync with `modalImageBandClass` (desktop). */
-const MODAL_LEGACY_BAND_HEIGHT_PX: Record<WebModalSize, number> = {
-  sm: 112,
-  md: 160,
-  lg: 176
-};
-
 function webImageOnlyAspectRatio(size: WebModalSize): string {
   return size === 'lg' ? '16 / 9' : '4 / 5';
 }
@@ -315,9 +308,14 @@ const SHADOW_STYLES = `
 .optikpi-modal--legacy-stacked {
   color: inherit;
 }
+.optikpi-modal--cover-media {
+  min-height: 0;
+  height: auto;
+}
 .optikpi-legacy-band {
   position: relative;
   width: 100%;
+  aspect-ratio: 16 / 9;
   flex-shrink: 0;
   overflow: hidden;
 }
@@ -639,6 +637,9 @@ export function renderModalPopup(
   modal.setAttribute('data-content-level', String(popup.contentLevel));
   if (popup.legacyStacked) {
     modal.classList.add('optikpi-modal--legacy-stacked');
+  } else if (popup.showMedia) {
+    modal.classList.add('optikpi-modal--cover-media');
+    modal.style.aspectRatio = `${MODAL_WIDTH_PX[popup.size]} / ${MODAL_MIN_HEIGHT_PX[popup.size]}`;
   }
 
   let foregroundColor = popup.showMedia ? '#FFFFFF' : popup.theme.text;
@@ -712,7 +713,6 @@ export function renderModalPopup(
     const band = doc.createElement('div');
     band.className = 'optikpi-legacy-band';
     band.setAttribute('data-testid', 'optikpi-legacy-band');
-    band.style.height = `${MODAL_LEGACY_BAND_HEIGHT_PX[popup.size]}px`;
     appendCoverMediaToHost(doc, band, popup, attachTap, () => undefined);
     modal.appendChild(band);
   } else if (popup.showMedia) {
