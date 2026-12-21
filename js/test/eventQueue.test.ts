@@ -10,7 +10,8 @@ function createMemoryStorage(): StorageAdapter {
     setItem: (k, v) => data.set(k, v),
     removeItem: (k) => {
       data.delete(k);
-    }
+    },
+    listKeys: (prefix) => [...data.keys()].filter((key) => key.startsWith(prefix))
   };
 }
 
@@ -1008,6 +1009,42 @@ describe('EventQueue', () => {
     expect(queue.enqueue(click, ctxPlayer1)).toBe(false);
   });
 
+  it('schedules debounced flush when enqueue stages a foreground memory event', () => {
+    let failQueue = true;
+    const data = new Map<string, string>();
+    const storage: StorageAdapter = {
+      getItem: (k) => data.get(k) ?? null,
+      setItem: (k, v) => {
+        if (failQueue && k === EventQueue.QUEUE_KEY) {
+          throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+        }
+        data.set(k, v);
+      },
+      removeItem: (k) => {
+        data.delete(k);
+      },
+      listKeys: (prefix) => [...data.keys()].filter((key) => key.startsWith(prefix))
+    };
+    const queue = new EventQueue({ storage, debounceMs: 2000 });
+    const click: PopupEvent = {
+      trackingId: 'trk_quota_debounce',
+      type: 'click',
+      at: '2026-10-28T09:20:05.000Z',
+      buttonIndex: 0
+    };
+    const client = new PopupClient(vi.fn());
+    const flushHint = {
+      client,
+      owner: { workspaceId: ctxPlayer1.workspaceId, playerId: ctxPlayer1.playerId },
+      resolveContext: () => ctxPlayer1,
+      isEligible: () => true
+    };
+    const scheduleFlushSpy = vi.spyOn(queue, 'scheduleFlushAfterEnqueue');
+
+    expect(queue.enqueue(click, ctxPlayer1, flushHint)).toBe(false);
+    expect(scheduleFlushSpy).toHaveBeenCalledTimes(1);
+  });
+
   it('surfaces a keepalive remainder 401 after the overlapped post succeeds', async () => {
     const storage = createMemoryStorage();
     const queue = new EventQueue({ storage });
@@ -1889,6 +1926,39 @@ describe('ShownStore cross-tab sync', () => {
     expect(backing.getItem(ShownStore.STORAGE_KEY) ?? '').toContain('pop_reopen');
     expect(backing.getItem(ShownStore.RELEASE_INTENTS_KEY) ?? '').toBe('');
     store.dispose();
+  });
+
+  it('merges concurrent release intents via independent per-id records', () => {
+    const backing = createMemoryStorage();
+    backing.setItem(ShownStore.STORAGE_KEY, JSON.stringify(['pop_a', 'pop_b']));
+    let lockBusy = true;
+    const lockHeldAt = Date.now();
+    const storage: StorageAdapter = {
+      getItem: (k) => {
+        if (k === 'optikpi_inapp.lock' && lockBusy) return `${lockHeldAt}-busy`;
+        return backing.getItem(k);
+      },
+      setItem: (k, v) => backing.setItem(k, v),
+      removeItem: (k) => backing.removeItem(k),
+      listKeys: (prefix) => [...backing.listKeys!(prefix)]
+    };
+    const storeA = new ShownStore(storage);
+    const storeB = new ShownStore(storage);
+    storeA.releaseShown('pop_a');
+    storeB.releaseShown('pop_b');
+    // A losing manifest race must not discard the other tab's per-id release record.
+    backing.setItem(ShownStore.RELEASE_INTENTS_KEY, JSON.stringify(['pop_b']));
+
+    storeA.dispose();
+    storeB.dispose();
+    lockBusy = false;
+
+    const reopened = new ShownStore(storage);
+    expect(reopened.has('pop_a')).toBe(false);
+    expect(reopened.has('pop_b')).toBe(false);
+    expect(reopened.claimShown('pop_a')).toBe('won');
+    expect(reopened.claimShown('pop_b')).toBe('won');
+    reopened.dispose();
   });
 
   it('applies a durable release intent after teardown when the mutex blocked release', () => {

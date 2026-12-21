@@ -6,6 +6,8 @@ export interface StorageAdapter {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
   removeItem(key: string): void;
+  /** Optional prefix listing for merge-safe auxiliary records (e.g. release intents). */
+  listKeys?(prefix: string): string[];
 }
 
 class MemoryStorage implements StorageAdapter {
@@ -21,6 +23,14 @@ class MemoryStorage implements StorageAdapter {
 
   removeItem(key: string): void {
     this.map.delete(key);
+  }
+
+  listKeys(prefix: string): string[] {
+    const keys: string[] = [];
+    for (const key of this.map.keys()) {
+      if (key.startsWith(prefix)) keys.push(key);
+    }
+    return keys;
   }
 }
 
@@ -391,10 +401,47 @@ export class ShownStore {
     return entries;
   }
 
-  private readReleaseIntentIds(): string[] {
+  private releaseIntentRecordKey(id: string): string {
+    return `${ShownStore.RELEASE_INTENTS_KEY}.${id}`;
+  }
+
+  private readReleaseIntentManifestIds(): string[] {
     return readJsonArray<unknown>(this.storage, ShownStore.RELEASE_INTENTS_KEY).filter(
       (id): id is string => typeof id === 'string' && id.length > 0
     );
+  }
+
+  private listReleaseIntentRecordIds(): string[] {
+    const prefix = `${ShownStore.RELEASE_INTENTS_KEY}.`;
+    if (typeof this.storage.listKeys === 'function') {
+      return this.storage.listKeys(prefix).map((key) => key.slice(prefix.length));
+    }
+    try {
+      if (typeof globalThis.localStorage !== 'undefined') {
+        const ls = globalThis.localStorage as unknown as StorageAdapter;
+        if (this.storage === ls) {
+          const ids: string[] = [];
+          for (let index = 0; index < globalThis.localStorage.length; index += 1) {
+            const key = globalThis.localStorage.key(index);
+            if (key?.startsWith(prefix)) {
+              ids.push(key.slice(prefix.length));
+            }
+          }
+          return ids;
+        }
+      }
+    } catch {
+      // Enumeration unavailable; rely on manifest only.
+    }
+    return [];
+  }
+
+  private readReleaseIntentIds(): string[] {
+    const merged = new Set<string>(this.readReleaseIntentManifestIds());
+    for (const id of this.listReleaseIntentRecordIds()) {
+      merged.add(id);
+    }
+    return [...merged];
   }
 
   private writeReleaseIntentIds(ids: string[]): void {
@@ -419,6 +466,7 @@ export class ShownStore {
     }
     if (persistIntentCleanup) {
       this.writeReleaseIntentIds([]);
+      this.clearAllReleaseIntentRecords();
     }
     return changed;
   }
@@ -426,21 +474,40 @@ export class ShownStore {
   /** Records a release intent without the storage mutex (survives tab teardown). */
   private recordReleaseIntentBestEffort(id: string): void {
     try {
-      const intents = this.readReleaseIntentIds();
-      if (intents.includes(id)) return;
-      intents.push(id);
-      this.writeReleaseIntentIds(intents);
+      this.storage.setItem(this.releaseIntentRecordKey(id), '1');
+      this.mergeReleaseIntentManifest(id);
     } catch {
       // Intent is advisory; in-memory retry remains as a fast path.
     }
   }
 
+  private mergeReleaseIntentManifest(id: string): void {
+    for (let attempt = 0; attempt < 16; attempt += 1) {
+      const intents = new Set(this.readReleaseIntentManifestIds());
+      if (intents.has(id)) return;
+      intents.add(id);
+      this.writeReleaseIntentIds([...intents]);
+      if (this.readReleaseIntentManifestIds().includes(id)) return;
+    }
+  }
+
   private clearReleaseIntent(id: string): void {
     try {
-      const intents = this.readReleaseIntentIds().filter((item) => item !== id);
+      this.storage.removeItem(this.releaseIntentRecordKey(id));
+      const intents = this.readReleaseIntentManifestIds().filter((item) => item !== id);
       this.writeReleaseIntentIds(intents);
     } catch {
       // Best-effort.
+    }
+  }
+
+  private clearAllReleaseIntentRecords(): void {
+    for (const id of this.listReleaseIntentRecordIds()) {
+      try {
+        this.storage.removeItem(this.releaseIntentRecordKey(id));
+      } catch {
+        // Best-effort.
+      }
     }
   }
 
@@ -837,8 +904,9 @@ export class EventQueue {
       event
     };
 
+    let scheduleForegroundFlush: EnqueueFlushHint | undefined;
     try {
-      return withSyncStorageLock(
+      const enqueued = withSyncStorageLock(
         this.storage,
         () => {
           // Retry-merge: if another tab overwrote between our write and verify, fold again.
@@ -865,8 +933,13 @@ export class EventQueue {
                 });
                 return false;
               }
+              const retryKey = this.enqueueRetryKey(event, owner);
+              const firstForegroundStage = !this.pendingEnqueueRetries.has(retryKey);
               this.stageForegroundMemoryEvent(owner, event);
               this.scheduleEnqueueRetry(event, owner, flushHint);
+              if (flushHint && firstForegroundStage) {
+                scheduleForegroundFlush = flushHint;
+              }
               return false;
             }
 
@@ -895,6 +968,10 @@ export class EventQueue {
           return false;
         }
       );
+      if (scheduleForegroundFlush) {
+        this.scheduleFlushAfterEnqueue(scheduleForegroundFlush);
+      }
+      return enqueued;
     } catch {
       // Persistence must not throw into popup click/dismiss handlers.
       return false;
