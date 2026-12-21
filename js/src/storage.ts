@@ -33,6 +33,16 @@ function isStorageQuotaExceeded(error: unknown): boolean {
   );
 }
 
+/** True when the queue/shown adapter is the origin `localStorage` (survives navigation). */
+export function queueStorageIsDurable(adapter: StorageAdapter): boolean {
+  try {
+    if (typeof globalThis.localStorage === 'undefined') return false;
+    return adapter === (globalThis.localStorage as unknown as StorageAdapter);
+  } catch {
+    return false;
+  }
+}
+
 export function createSafeStorage(preferred?: StorageAdapter): StorageAdapter {
   if (preferred) return preferred;
   try {
@@ -726,6 +736,7 @@ export class EventQueue {
   private readonly debounceMs: number;
   private readonly maxQueued: number;
   private readonly maxTracked: number;
+  private readonly queuePersistenceDurable: boolean;
 
   private debounceTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly pendingEnqueueRetries = new Map<
@@ -762,6 +773,7 @@ export class EventQueue {
 
   constructor(options?: EventQueueOptions) {
     this.storage = createSafeStorage(options?.storage);
+    this.queuePersistenceDurable = queueStorageIsDurable(this.storage);
     this.batchSize = options?.batchSize ?? EventQueue.DEFAULT_BATCH_SIZE;
     this.debounceMs = options?.debounceMs ?? EventQueue.DEFAULT_DEBOUNCE_MS;
     this.maxQueued = options?.maxQueued ?? EventQueue.DEFAULT_MAX_QUEUED;
@@ -996,6 +1008,25 @@ export class EventQueue {
     }, MUTATION_LOCK_RETRY_DELAY_MS);
   }
 
+  /** Retries mutex-deferred enqueues immediately (e.g. when authentication resumes). */
+  retryPendingEnqueues(): void {
+    if (this.enqueueRetryTimer !== null) {
+      clearTimeout(this.enqueueRetryTimer);
+      this.enqueueRetryTimer = null;
+    }
+    this.flushPendingEnqueueRetries();
+  }
+
+  /** Whether a queued record may be included in an unload keepalive handoff. */
+  private eligibleForKeepaliveHandoff(item: QueuedRecord, context: RequestContext): boolean {
+    if (item.workspaceId !== context.workspaceId || item.playerId !== context.playerId) {
+      return false;
+    }
+    if (!this.inflightIds.has(item.id)) return true;
+    // In-memory queues lose in-flight batches if navigation aborts the ordinary POST.
+    return !this.queuePersistenceDurable;
+  }
+
   scheduleFlushAfterEnqueue(hint: EnqueueFlushHint): void {
     if (hint.isEligible && !hint.isEligible()) return;
     const context = hint.resolveContext();
@@ -1225,12 +1256,7 @@ export class EventQueue {
   private dispatchKeepaliveRemainder(request: FlushRequest): void {
     const { client, context } = request;
     this.dispatchKeepaliveOrphanBatches(request);
-    const extras = this.readQueue().filter(
-      (item) =>
-        item.workspaceId === context.workspaceId &&
-        item.playerId === context.playerId &&
-        !this.inflightIds.has(item.id)
-    );
+    const extras = this.readQueue().filter((item) => this.eligibleForKeepaliveHandoff(item, context));
     const batch = extras.slice(0, this.batchSize);
     if (batch.length === 0) return;
     const events = batch.map((item) => item.event);

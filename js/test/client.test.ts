@@ -1191,6 +1191,83 @@ describe('PopupClient & fetch lifecycle', () => {
     vi.useRealTimers();
   });
 
+  it('flushes a deferred click after setPlayerToken when ingest auth was paused', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const backing = createMemoryStorage();
+    let lockBusy = false;
+    let lockHeldAt = 0;
+    const storage: StorageAdapter = {
+      getItem: (k) => {
+        if (k === 'optikpi_inapp.lock' && lockBusy) return `${lockHeldAt}-busy`;
+        return backing.getItem(k);
+      },
+      setItem: (k, v) => backing.setItem(k, v),
+      removeItem: (k) => backing.removeItem(k)
+    };
+    const paintFrames = createSyncDoubleRaf();
+    let ingestCalls = 0;
+    const fetchMock = vi.fn<typeof globalThis.fetch>().mockImplementation(async (url) => {
+      if (String(url).endsWith('/v1/inapp/popups')) {
+        return new Response(
+          JSON.stringify({
+            popups: [
+              {
+                id: 'pop_resume_flush',
+                trackingId: 'trk_resume_flush',
+                createdAt: '2026-10-29T10:00:00Z',
+                content: {
+                  version: 1,
+                  layout: 'modal',
+                  size: 'md',
+                  title: 'Resume',
+                  buttons: [{ label: 'Go', style: 'primary', action: { type: 'dismiss' } }]
+                }
+              }
+            ],
+            nextCheckAfterSec: 60
+          }),
+          { status: 200 }
+        );
+      }
+      ingestCalls += 1;
+      return ingestCalls === 1
+        ? new Response('', { status: 403 })
+        : new Response(null, { status: 204 });
+    });
+
+    const sdk = new OptikpiInAppController({
+      storage,
+      requestAnimationFrame: paintFrames.requestAnimationFrame,
+      cancelAnimationFrame: paintFrames.cancelAnimationFrame
+    });
+    await sdk.init({
+      apiKey: 'key',
+      playerToken: makeToken('p1', 'w1'),
+      baseUrl: 'https://dev.optikpi.com/apigw',
+      fetch: fetchMock
+    });
+    paintFrames.flushFrames();
+    await vi.advanceTimersByTimeAsync(2100);
+    const ingestAfterImpression = ingestCalls;
+    expect(ingestAfterImpression).toBeGreaterThanOrEqual(1);
+
+    lockBusy = true;
+    lockHeldAt = Date.now();
+    document
+      .querySelector('[data-optikpi-inapp-host]')!
+      .shadowRoot!.querySelector<HTMLButtonElement>('[data-testid="optikpi-button-0"]')!
+      .click();
+
+    await sdk.setPlayerToken(makeToken('p1', 'w1'));
+    lockBusy = false;
+    await vi.advanceTimersByTimeAsync(2100);
+
+    expect(ingestCalls).toBeGreaterThan(ingestAfterImpression);
+    sdk.logout();
+    vi.useRealTimers();
+  });
+
   it('pauses when an orphan-only hidden flush is refused and does not resend on foreground', async () => {
     vi.useFakeTimers();
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});

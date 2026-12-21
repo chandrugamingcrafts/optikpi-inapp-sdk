@@ -199,6 +199,7 @@ export class OptikpiInAppController {
     }
 
     this.tryPresentPending();
+    this.eventQueue.retryPendingEnqueues();
     void this.flushEvents();
     if (this.authPaused) return;
     await this.fetchAndShow();
@@ -587,21 +588,20 @@ export class OptikpiInAppController {
         workspaceId: ownerContext.workspaceId,
         playerId: ownerContext.playerId
       };
-      const flushHint =
-        this.client && !this.authPaused
-          ? {
-              client: this.client,
-              owner,
-              resolveContext: () => this.activeContextForOwner(ownerContext),
-              onAuthFailure: (sentContext: RequestContext) => {
-                if (this.context === sentContext) {
-                  this.pauseAuthentication();
-                }
-              },
-              isEligible: () =>
-                !this.authPaused && this.activeContextForOwner(ownerContext) !== null
-            }
-          : undefined;
+      const flushHint = this.client
+        ? {
+            client: this.client,
+            owner,
+            resolveContext: () => this.activeContextForOwner(ownerContext),
+            onAuthFailure: (sentContext: RequestContext) => {
+              if (this.context === sentContext) {
+                this.pauseAuthentication();
+              }
+            },
+            isEligible: () =>
+              !this.authPaused && this.activeContextForOwner(ownerContext) !== null
+          }
+        : undefined;
 
       const enqueued = this.eventQueue.enqueue(event, owner, flushHint);
       if (!enqueued || !flushHint) return;

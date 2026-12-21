@@ -861,6 +861,34 @@ describe('EventQueue', () => {
     await pending;
   });
 
+  it('keepalive handoff includes in-flight records when queue storage is memory-only', async () => {
+    const storage = createMemoryStorage();
+    const queue = new EventQueue({ storage });
+    queue.enqueue(
+      { trackingId: 'trk_mem_inflight', type: 'click', at: '2026-10-28T09:20:02.000Z', buttonIndex: 0 },
+      ctxPlayer1
+    );
+
+    let resolveFirst!: (value: Response) => void;
+    const firstResponse = new Promise<Response>((resolve) => {
+      resolveFirst = resolve;
+    });
+    const fetchMock = vi.fn<typeof globalThis.fetch>().mockImplementation((_, init) => {
+      if (fetchMock.mock.calls.length === 1) return firstResponse;
+      expect(init?.keepalive).toBe(true);
+      return Promise.resolve(new Response(null, { status: 204 }));
+    });
+    const client = new PopupClient(fetchMock);
+
+    const pending = queue.flush(client, ctxPlayer1);
+    void queue.flush(client, ctxPlayer1, { keepalive: true });
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    resolveFirst(new Response(null, { status: 204 }));
+    await pending;
+  });
+
   it('surfaces a keepalive remainder 401 after the overlapped post succeeds', async () => {
     const storage = createMemoryStorage();
     const queue = new EventQueue({ storage });

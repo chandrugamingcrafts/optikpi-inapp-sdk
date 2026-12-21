@@ -25,7 +25,7 @@ export {
 export { readPlayerTokenClaims } from './playerToken';
 export { isAllowedNavigationUrl } from './urlSafety';
 export { clampNextCheckAfterSec, PopupClient, PopupHttpError } from './client';
-export { EventQueue, ShownStore, createSafeStorage } from './storage';
+export { EventQueue, ShownStore, createSafeStorage, queueStorageIsDurable } from './storage';
 export type { StorageAdapter, EventQueueOptions, ShownClaimResult } from './storage';
 export { renderImageOnlyPopup, renderModalPopup, renderWebPopup } from './renderer';
 export type { ModalHandle, ModalRenderCallbacks } from './renderer';
