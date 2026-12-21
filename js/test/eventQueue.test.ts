@@ -889,6 +889,49 @@ describe('EventQueue', () => {
     await pending;
   });
 
+  it('dispatches every memory-queue keepalive remainder batch before unload returns', async () => {
+    vi.useRealTimers();
+    const storage = createMemoryStorage();
+    const queue = new EventQueue({ storage, batchSize: 50 });
+    for (let i = 0; i < 51; i += 1) {
+      queue.enqueue(
+        {
+          trackingId: `trk_mem_tail_${i}`,
+          type: 'click',
+          at: '2026-10-28T09:20:02.000Z',
+          buttonIndex: 0
+        },
+        ctxPlayer1
+      );
+    }
+    expect(queue.size).toBe(51);
+
+    let resolveFirst!: (value: Response) => void;
+    const firstResponse = new Promise<Response>((resolve) => {
+      resolveFirst = resolve;
+    });
+    const fetchMock = vi.fn<typeof globalThis.fetch>().mockImplementation((_, init) => {
+      if (fetchMock.mock.calls.length === 1) return firstResponse;
+      expect(init?.keepalive).toBe(true);
+      return Promise.resolve(new Response(null, { status: 204 }));
+    });
+    const client = new PopupClient(fetchMock);
+
+    const pending = queue.flush(client, ctxPlayer1);
+    void queue.flush(client, ctxPlayer1, { keepalive: true });
+
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    const tailBody = JSON.parse(fetchMock.mock.calls[2]?.[1]?.body as string) as {
+      events: PopupEvent[];
+    };
+    expect(tailBody.events).toHaveLength(1);
+    expect(tailBody.events[0]?.trackingId).toBe('trk_mem_tail_50');
+
+    resolveFirst(new Response(null, { status: 204 }));
+    await pending;
+    vi.useFakeTimers();
+  });
+
   it('surfaces a keepalive remainder 401 after the overlapped post succeeds', async () => {
     const storage = createMemoryStorage();
     const queue = new EventQueue({ storage });

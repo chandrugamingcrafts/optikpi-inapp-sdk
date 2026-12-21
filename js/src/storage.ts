@@ -1256,40 +1256,47 @@ export class EventQueue {
   private dispatchKeepaliveRemainder(request: FlushRequest): void {
     const { client, context } = request;
     this.dispatchKeepaliveOrphanBatches(request);
-    const extras = this.readQueue().filter((item) => this.eligibleForKeepaliveHandoff(item, context));
-    const batch = extras.slice(0, this.batchSize);
-    if (batch.length === 0) return;
-    const events = batch.map((item) => item.event);
-    for (const item of batch) {
-      this.inflightIds.add(item.id);
-      this.handedOffIds.add(item.id);
-    }
-    const sentIds = new Set(batch.map((item) => item.id));
-    void client
-      .sendEvents(context, events, { keepalive: true })
-      .then(() => {
-        try {
-          withSyncStorageLock(this.storage, () => this.commitQueueWithoutSentIds(sentIds));
-        } catch {
-          logDebug('keepalive remainder could not commit queue removal');
-        }
-      })
-      .catch((error: unknown) => {
-        for (const id of sentIds) this.handedOffIds.delete(id);
-        if (error instanceof PopupHttpError && error.isAuthFailure) {
-          if (this.keepaliveAuthIsObsolete(request)) {
-            logDebug('keepalive remainder auth failure ignored for obsolete context', error);
+    const maxBatches = this.queuePersistenceDurable ? 1 : Number.POSITIVE_INFINITY;
+    for (let dispatched = 0; dispatched < maxBatches; dispatched += 1) {
+      const extras = this.readQueue().filter(
+        (item) =>
+          this.eligibleForKeepaliveHandoff(item, context) && !this.handedOffIds.has(item.id)
+      );
+      const batch = extras.slice(0, this.batchSize);
+      if (batch.length === 0) return;
+      const events = batch.map((item) => item.event);
+      for (const item of batch) {
+        this.inflightIds.add(item.id);
+        this.handedOffIds.add(item.id);
+      }
+      const sentIds = new Set(batch.map((item) => item.id));
+      void client
+        .sendEvents(context, events, { keepalive: true })
+        .then(() => {
+          try {
+            withSyncStorageLock(this.storage, () => this.commitQueueWithoutSentIds(sentIds));
+          } catch {
+            logDebug('keepalive remainder could not commit queue removal');
+          }
+        })
+        .catch((error: unknown) => {
+          for (const id of sentIds) this.handedOffIds.delete(id);
+          if (error instanceof PopupHttpError && error.isAuthFailure) {
+            if (this.keepaliveAuthIsObsolete(request)) {
+              logDebug('keepalive remainder auth failure ignored for obsolete context', error);
+              return;
+            }
+            logDebug(`keepalive remainder refused (${error.status}), pausing`);
+            request.onAuthFailure?.(error);
             return;
           }
-          logDebug(`keepalive remainder refused (${error.status}), pausing`);
-          request.onAuthFailure?.(error);
-          return;
-        }
-        logDebug('keepalive remainder failed, will retry later', error);
-      })
-      .finally(() => {
-        for (const id of sentIds) this.inflightIds.delete(id);
-      });
+          logDebug('keepalive remainder failed, will retry later', error);
+        })
+        .finally(() => {
+          for (const id of sentIds) this.inflightIds.delete(id);
+        });
+      if (extras.length <= this.batchSize) return;
+    }
   }
 
   private async flushOnce(
