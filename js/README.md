@@ -102,8 +102,10 @@ OptikpiInApp.showTest(samplePopupContent); // draws immediately without sending 
     is invoked after closing and tracking the click.
   - Mobile `deeplink` actions without a `webAction` never invoke a deeplink on Web; they simply
     close the modal.
-  - Image taps use `image.webTapAction` (`url` only). Without `webTapAction`, the image is not
-    tappable.
+  - **Image-only** layout: image taps use `image.webTapAction` (`url` only). Without it, media is
+    not tappable.
+  - **Modal** layout: hero media is not tappable on Web; use button `webAction` / `action` for
+    navigation.
 - **Storage & events**: Shown pop-up IDs, queued events (up to 500 across players), and dedupe keys
   are persisted in `localStorage` under `optikpi_inapp.*`. Events flush ~2 s after the last event,
   at `init`, after fetches, and with `keepalive: true` on `pagehide` / `visibilitychange`.

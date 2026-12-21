@@ -244,6 +244,29 @@ describe('web resolution & sample fixtures', () => {
     expect(resolved.title).toBe('Weekend headline');
   });
 
+  it('resolveWebPopup does not expose image tap on Web modal', () => {
+    const resolved = resolveWebPopup({
+      version: 1,
+      layout: 'modal',
+      size: 'md',
+      image: {
+        url: 'https://cdn.example/hero.png',
+        webTapAction: { type: 'url', value: 'https://example.com/home', openInNewTab: true }
+      },
+      buttons: [{ label: 'Go', style: 'primary', action: { type: 'dismiss' } }],
+      close: { show: true, position: 'topRight', tapOutsideToClose: true },
+      theme: {
+        background: '#FFFFFF',
+        text: '#101828',
+        primary: '#7F56D9',
+        overlayOpacity: 0.5,
+        radius: 16
+      }
+    });
+    expect(resolved.layout).toBe('modal');
+    expect(resolved.imageTapAction).toBeNull();
+  });
+
   it('resolveWebPopup uses image-only layout without copy or buttons', () => {
     const resolved = resolveWebPopup({
       version: 1,

@@ -224,6 +224,13 @@ function focusedInShadow(shadowRoot: ShadowRoot, host: HTMLElement): HTMLElement
   return null;
 }
 
+function modalFocusFallback(shadowRoot: ShadowRoot): HTMLElement | null {
+  return (
+    shadowRoot.querySelector<HTMLElement>('[data-testid="optikpi-modal"]') ??
+    shadowRoot.querySelector<HTMLElement>('[data-testid="optikpi-legacy-modal"]')
+  );
+}
+
 function trapTabFocusInDialog(
   event: KeyboardEvent,
   shadowRoot: ShadowRoot,
@@ -232,7 +239,14 @@ function trapTabFocusInDialog(
   if (event.key !== 'Tab') return;
 
   const focusables = collectFocusables(shadowRoot);
-  if (focusables.length === 0) return;
+  if (focusables.length === 0) {
+    const dialog = modalFocusFallback(shadowRoot);
+    if (!dialog) return;
+    event.preventDefault();
+    dialog.tabIndex = -1;
+    dialog.focus();
+    return;
+  }
 
   const current = focusedInShadow(shadowRoot, host);
   if (!current || !focusables.includes(current)) {

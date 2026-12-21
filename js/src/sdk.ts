@@ -140,7 +140,8 @@ export class OptikpiInAppController {
       logWarn('could not read sub/wid from playerToken; skipping fetch');
       this.context = null;
       this.authPaused = false;
-      this.detachLifecycleListeners();
+      // Keep unload hooks so deferred enqueue retries can still be persisted on navigation.
+      this.attachLifecycleListeners();
       return;
     }
 

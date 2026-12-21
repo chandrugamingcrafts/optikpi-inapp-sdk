@@ -285,11 +285,7 @@ describe('Modal renderer (Shadow DOM)', () => {
     })!;
 
     handle2.shadowRoot.querySelector<HTMLElement>('[data-testid="optikpi-image"]')!.click();
-    expect(openSpy).toHaveBeenCalledWith(
-      'https://promo.example',
-      '_blank',
-      'noopener,noreferrer'
-    );
+    expect(openSpy).not.toHaveBeenCalled();
     sdk.logout();
   });
 
@@ -667,13 +663,13 @@ describe('Modal renderer (Shadow DOM)', () => {
     handle.destroy();
   });
 
-  it('activates tappable media from the keyboard', () => {
+  it('does not make Web modal hero media tappable when webTapAction is set', () => {
     const onImageTap = vi.fn();
     const content = parsePopupContent({
       version: 1,
       layout: 'modal',
       size: 'md',
-      title: 'Tap image',
+      title: 'Modal hero',
       image: {
         url: 'https://cdn.example/hero.png',
         alt: 'Summer offer',
@@ -683,7 +679,37 @@ describe('Modal renderer (Shadow DOM)', () => {
       buttons: []
     })!;
     const resolved = resolveWebPopup(content);
+    expect(resolved.imageTapAction).toBeNull();
     const handle = renderModalPopup(resolved, {
+      onButtonClick: vi.fn(),
+      onImageTap,
+      onDismiss: vi.fn()
+    });
+
+    const img = handle.shadowRoot.querySelector<HTMLImageElement>('[data-testid="optikpi-image"]')!;
+    expect(img.getAttribute('role')).toBeNull();
+    expect(img.tabIndex).toBe(-1);
+    img.click();
+    expect(onImageTap).not.toHaveBeenCalled();
+    handle.destroy();
+  });
+
+  it('activates tappable media from the keyboard in image-only layout', () => {
+    const onImageTap = vi.fn();
+    const content = parsePopupContent({
+      version: 1,
+      layout: 'imageOnly',
+      size: 'md',
+      webLayout: 'imageOnly',
+      image: {
+        url: 'https://cdn.example/hero.png',
+        alt: 'Summer offer',
+        webTapAction: { type: 'url', value: 'https://example.com/offer', openInNewTab: true }
+      },
+      buttons: []
+    })!;
+    const resolved = resolveWebPopup(content);
+    const handle = renderImageOnlyPopup(resolved, {
       onButtonClick: vi.fn(),
       onImageTap,
       onDismiss: vi.fn()
@@ -701,6 +727,49 @@ describe('Modal renderer (Shadow DOM)', () => {
     });
 
     handle.destroy();
+  });
+
+  it('traps Tab on the dialog when the modal has no focusable descendants', async () => {
+    const trigger = document.createElement('button');
+    trigger.type = 'button';
+    trigger.textContent = 'Behind';
+    document.body.appendChild(trigger);
+    trigger.focus();
+
+    const content = parsePopupContent({
+      version: 1,
+      layout: 'modal',
+      size: 'sm',
+      title: 'No controls',
+      body: 'Copy only',
+      close: { show: false, position: 'topRight', tapOutsideToClose: false },
+      buttons: [],
+      theme: {
+        background: '#FFFFFF',
+        text: '#101828',
+        primary: '#7F56D9',
+        overlayOpacity: 0.5,
+        radius: 16
+      }
+    })!;
+    const handle = renderModalPopup(resolveWebPopup(content), {
+      onButtonClick: vi.fn(),
+      onImageTap: vi.fn(),
+      onDismiss: vi.fn()
+    });
+
+    await Promise.resolve();
+    await Promise.resolve();
+    const modal = queryModalRoot(handle.shadowRoot)!;
+    modal.tabIndex = -1;
+    modal.focus();
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+    expect(handle.shadowRoot.activeElement).toBe(modal);
+    expect(document.activeElement).not.toBe(trigger);
+
+    handle.destroy();
+    trigger.remove();
   });
 
   it('moves focus into the dialog and restores it on destroy', async () => {
@@ -748,6 +817,7 @@ describe('Modal renderer (Shadow DOM)', () => {
     expect(resolved.video?.url).toContain('Video_1440x1000.mp4');
     expect(resolved.image?.url).toContain('Image_1440x1000.png');
     expect(resolved.image?.url).not.toContain('1080x1350');
+    expect(resolved.imageTapAction).toBeNull();
 
     const handle = renderWebPopup(resolved, {
       onButtonClick: vi.fn(),
@@ -762,6 +832,7 @@ describe('Modal renderer (Shadow DOM)', () => {
     );
     expect(handle.shadowRoot.querySelector('[data-testid="optikpi-video"]')).not.toBeNull();
     expect(handle.shadowRoot.querySelector('[data-testid="optikpi-buttons"]')).not.toBeNull();
+    expect(handle.shadowRoot.querySelector('.optikpi-media-tappable')).toBeNull();
     expect(handle.shadowRoot.querySelector('[data-layout="imageOnly"]')).toBeNull();
 
     handle.destroy();

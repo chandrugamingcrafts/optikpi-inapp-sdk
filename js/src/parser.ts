@@ -740,8 +740,8 @@ export function resolveWebButtonAction(button: PopupButton): ResolvedWebAction {
 }
 
 /**
- * Resolves image tap action on Web: `image.webTapAction` (`url` only).
- * If absent or blank, the image is not tappable.
+ * Resolves image tap action on Web (`image.webTapAction`, `url` only).
+ * Used for **image-only** layout only; Web modals do not make hero media tappable.
  */
 export function resolveWebImageTapAction(
   content: Pick<PopupContent, 'image'>
@@ -903,9 +903,9 @@ export function resolveWebPopup(content: PopupContent): ResolvedWebPopup {
   const size = resolveWebSize(content);
   const image = resolveWebImage(content);
   const video = resolveWebVideo(content);
-  const imageTapAction = resolveWebImageTapAction(content);
 
   if (layout === 'imageOnly') {
+    const imageTapAction = resolveWebImageTapAction(content);
     return {
       layout: 'imageOnly',
       size,
@@ -945,7 +945,7 @@ export function resolveWebPopup(content: PopupContent): ResolvedWebPopup {
     legacyStacked,
     overlay: resolveWebOverlay(content.overlay, content.theme.overlayOpacity),
     buttons,
-    imageTapAction,
+    imageTapAction: null,
     close: content.close,
     theme: content.theme,
     autoDismissSec: content.autoDismissSec
