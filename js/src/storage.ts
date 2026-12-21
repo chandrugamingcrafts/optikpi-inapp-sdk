@@ -465,10 +465,23 @@ export class ShownStore {
       if (entries.delete(id)) changed = true;
     }
     if (persistIntentCleanup) {
-      this.writeReleaseIntentIds([]);
-      this.clearAllReleaseIntentRecords();
+      this.clearConsumedReleaseIntents(intents);
     }
     return changed;
+  }
+
+  private clearConsumedReleaseIntents(consumedIds: string[]): void {
+    if (consumedIds.length === 0) return;
+    const consumed = new Set(consumedIds);
+    const remainingManifest = this.readReleaseIntentManifestIds().filter((id) => !consumed.has(id));
+    this.writeReleaseIntentIds(remainingManifest);
+    for (const id of consumedIds) {
+      try {
+        this.storage.removeItem(this.releaseIntentRecordKey(id));
+      } catch {
+        // Best-effort.
+      }
+    }
   }
 
   /** Records a release intent without the storage mutex (survives tab teardown). */
@@ -498,16 +511,6 @@ export class ShownStore {
       this.writeReleaseIntentIds(intents);
     } catch {
       // Best-effort.
-    }
-  }
-
-  private clearAllReleaseIntentRecords(): void {
-    for (const id of this.listReleaseIntentRecordIds()) {
-      try {
-        this.storage.removeItem(this.releaseIntentRecordKey(id));
-      } catch {
-        // Best-effort.
-      }
     }
   }
 
@@ -836,6 +839,8 @@ export class EventQueue {
     playerId: string;
     event: PopupEvent;
   }> = [];
+  /** Dedupes delivery debounce scheduling across persistence retries (not tied to retry map). */
+  private readonly foregroundDeliveryScheduledKeys = new Set<string>();
   private seq = 0;
 
   constructor(options?: EventQueueOptions) {
@@ -934,10 +939,11 @@ export class EventQueue {
                 return false;
               }
               const retryKey = this.enqueueRetryKey(event, owner);
-              const firstForegroundStage = !this.pendingEnqueueRetries.has(retryKey);
+              const firstForegroundStage = !this.foregroundDeliveryScheduledKeys.has(retryKey);
               this.stageForegroundMemoryEvent(owner, event);
               this.scheduleEnqueueRetry(event, owner, flushHint);
               if (flushHint && firstForegroundStage) {
+                this.foregroundDeliveryScheduledKeys.add(retryKey);
                 scheduleForegroundFlush = flushHint;
               }
               return false;
@@ -948,6 +954,7 @@ export class EventQueue {
             }
 
             this.clearForegroundMemoryEvent(owner, event);
+            this.foregroundDeliveryScheduledKeys.delete(this.enqueueRetryKey(event, owner));
             this.writeTracked([...tracked, dedupeKey]);
             logDebug(`queued ${event.type} ${event.trackingId}`);
             return true;
@@ -1091,7 +1098,9 @@ export class EventQueue {
     if (events.length === 0) return;
     const owner = { workspaceId: context.workspaceId, playerId: context.playerId };
     for (const event of events) {
-      this.pendingEnqueueRetries.delete(this.enqueueRetryKey(event, owner));
+      const retryKey = this.enqueueRetryKey(event, owner);
+      this.pendingEnqueueRetries.delete(retryKey);
+      this.foregroundDeliveryScheduledKeys.delete(retryKey);
       this.clearForegroundMemoryEvent(owner, event);
     }
     try {

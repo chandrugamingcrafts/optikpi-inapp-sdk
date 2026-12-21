@@ -1045,6 +1045,51 @@ describe('EventQueue', () => {
     expect(scheduleFlushSpy).toHaveBeenCalledTimes(1);
   });
 
+  it('does not restart the delivery debounce on every persistence retry', async () => {
+    let failQueue = true;
+    const data = new Map<string, string>();
+    const storage: StorageAdapter = {
+      getItem: (k) => data.get(k) ?? null,
+      setItem: (k, v) => {
+        if (failQueue && k === EventQueue.QUEUE_KEY) {
+          throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+        }
+        data.set(k, v);
+      },
+      removeItem: (k) => {
+        data.delete(k);
+      },
+      listKeys: (prefix) => [...data.keys()].filter((key) => key.startsWith(prefix))
+    };
+    const queue = new EventQueue({ storage, debounceMs: 2000 });
+    const click: PopupEvent = {
+      trackingId: 'trk_quota_debounce_retry',
+      type: 'click',
+      at: '2026-10-28T09:20:05.000Z',
+      buttonIndex: 0
+    };
+    const fetchMock = vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response(null, { status: 204 }));
+    const client = new PopupClient(fetchMock);
+    const flushHint = {
+      client,
+      owner: { workspaceId: ctxPlayer1.workspaceId, playerId: ctxPlayer1.playerId },
+      resolveContext: () => ctxPlayer1,
+      isEligible: () => true
+    };
+    const scheduleFlushSpy = vi.spyOn(queue, 'scheduleFlushAfterEnqueue');
+
+    expect(queue.enqueue(click, ctxPlayer1, flushHint)).toBe(false);
+    expect(scheduleFlushSpy).toHaveBeenCalledTimes(1);
+
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(scheduleFlushSpy).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => {
+      expect(fetchMock).toHaveBeenCalled();
+    });
+    const body = JSON.parse(fetchMock.mock.calls[0]?.[1]?.body as string) as { events: PopupEvent[] };
+    expect(body.events.some((event) => event.trackingId === 'trk_quota_debounce_retry')).toBe(true);
+  });
+
   it('surfaces a keepalive remainder 401 after the overlapped post succeeds', async () => {
     const storage = createMemoryStorage();
     const queue = new EventQueue({ storage });
@@ -1959,6 +2004,29 @@ describe('ShownStore cross-tab sync', () => {
     expect(reopened.claimShown('pop_a')).toBe('won');
     expect(reopened.claimShown('pop_b')).toBe('won');
     reopened.dispose();
+  });
+
+  it('clears only release intents from the consumed snapshot', () => {
+    const backing = createMemoryStorage();
+    backing.setItem(ShownStore.STORAGE_KEY, JSON.stringify(['pop_a', 'pop_b']));
+    backing.setItem(ShownStore.RELEASE_INTENTS_KEY, JSON.stringify(['pop_a']));
+    backing.setItem(`${ShownStore.RELEASE_INTENTS_KEY}.pop_a`, '1');
+
+    const popBRecordKey = `${ShownStore.RELEASE_INTENTS_KEY}.pop_b`;
+    const originalRemove = backing.removeItem.bind(backing);
+    backing.removeItem = (key) => {
+      if (key === `${ShownStore.RELEASE_INTENTS_KEY}.pop_a`) {
+        backing.setItem(popBRecordKey, '1');
+      }
+      originalRemove(key);
+    };
+
+    const store = new ShownStore(backing);
+    expect(store.has('pop_a')).toBe(false);
+    expect(store.has('pop_b')).toBe(false);
+    expect(store.claimShown('pop_b')).toBe('won');
+    expect(backing.getItem(popBRecordKey)).toBeNull();
+    store.dispose();
   });
 
   it('applies a durable release intent after teardown when the mutex blocked release', () => {
