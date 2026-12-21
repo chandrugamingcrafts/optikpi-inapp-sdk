@@ -811,13 +811,20 @@ function inferLegacyWebMediaPlacement(content: PopupContent): PopupMediaPlacemen
   if (content.webMediaPlacement === 'background' || content.mediaPlacement === 'background') {
     return 'background';
   }
-  if (content.layout === 'fullscreen') {
-    return content.fullscreenBackground === 'color' ? 'modal' : 'background';
+  const webLayout = resolveWebLayout(content);
+  if (content.layout === 'fullscreen' && webLayout === 'modal') {
+    if (content.fullscreenBackground === 'color') {
+      return 'modal';
+    }
+    if (content.overlay != null || content.fullscreenBackground === 'image') {
+      return 'background';
+    }
+    return 'modal';
   }
   if (content.fullscreenBackground === 'image') {
     return 'background';
   }
-  if (content.layout === 'modal' && resolveWebLayout(content) === 'modal') {
+  if (content.layout === 'modal' && webLayout === 'modal') {
     return 'modal';
   }
   if (content.overlay == null && content.fullscreenBackground == null) {
@@ -853,6 +860,20 @@ export function resolveMediaPlacement(
     return mobileExplicit;
   }
   return inferLegacySharedMediaPlacement(content);
+}
+
+/** True when a stale color-only fullscreen flag should block the stacked media band on Web. */
+function legacyStackedBlockedByColorOnlyFlag(
+  content: PopupContent,
+  channel: PopupPreviewChannel
+): boolean {
+  if (content.fullscreenBackground !== 'color') {
+    return false;
+  }
+  if (channel === 'web') {
+    return content.webMediaPlacement !== 'modal' && content.mediaPlacement !== 'modal';
+  }
+  return content.mediaPlacement !== 'modal';
 }
 
 /** True when media sits in a card band above copy for the given layout (Web uses `modal` for checks). */
@@ -970,7 +991,7 @@ export function resolveWebPopup(content: PopupContent): ResolvedWebPopup {
 
   const legacyStacked =
     usesLegacyStackedPopupForLayout(content, 'modal', 'web') &&
-    content.fullscreenBackground !== 'color';
+    !legacyStackedBlockedByColorOnlyFlag(content, 'web');
   const showMedia = usesDisplayedFullBleedBackgroundMedia(content, 'web');
   const resolvedContentLevel = legacyStacked ? 3 : resolveWebContentLevel(content);
 

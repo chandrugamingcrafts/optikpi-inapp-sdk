@@ -315,9 +315,22 @@ const SHADOW_STYLES = `
 .optikpi-legacy-band {
   position: relative;
   width: 100%;
-  aspect-ratio: 16 / 9;
   flex-shrink: 0;
   overflow: hidden;
+}
+.optikpi-legacy-band::before {
+  content: '';
+  display: block;
+  padding-top: 56.25%;
+}
+.optikpi-modal--legacy-stacked[data-size='lg'] .optikpi-legacy-band {
+  max-height: 405px;
+}
+.optikpi-modal--legacy-stacked[data-size='md'] .optikpi-legacy-band {
+  max-height: 315px;
+}
+.optikpi-modal--legacy-stacked[data-size='sm'] .optikpi-legacy-band {
+  max-height: 225px;
 }
 .optikpi-media-stack {
   position: absolute;
