@@ -583,7 +583,12 @@ export function renderImageOnlyPopup(
       return;
     }
     const tappable = shadowRoot.querySelector<HTMLElement>('.optikpi-media-tappable');
-    tappable?.focus();
+    if (tappable) {
+      tappable.focus();
+      return;
+    }
+    modal.tabIndex = -1;
+    modal.focus();
   });
 
   return { host, shadowRoot, destroy };

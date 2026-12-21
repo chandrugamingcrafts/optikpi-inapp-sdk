@@ -285,7 +285,7 @@ describe('web resolution & sample fixtures', () => {
         url: 'https://cdn.example/hero.png',
         webTapAction: { type: 'url', value: 'https://example.com/home', openInNewTab: true }
       },
-      buttons: [{ label: 'Go', style: 'primary', action: { type: 'dismiss' } }],
+      buttons: [{ label: 'Go', style: 'primary', action: { type: 'dismiss' }, sourceIndex: 0 }],
       close: { show: true, position: 'topRight', tapOutsideToClose: true },
       theme: {
         background: '#FFFFFF',
@@ -327,10 +327,10 @@ describe('web resolution & sample fixtures', () => {
   });
 
   it('resolveWebSize prefers webSize and clamps IAB sizes to md', () => {
-    expect(resolveWebSize({ webSize: 'sm', size: 'lg' })).toBe('sm');
-    expect(resolveWebSize({ webSize: undefined, size: 'lg' })).toBe('lg');
-    expect(resolveWebSize({ webSize: 'iab_300x250', size: 'lg' })).toBe('md');
-    expect(resolveWebSize({ webSize: undefined, size: 'iab_320x50' })).toBe('md');
+    expect(resolveWebSize({ layout: 'modal', webSize: 'sm', size: 'lg' })).toBe('sm');
+    expect(resolveWebSize({ layout: 'modal', webSize: undefined, size: 'lg' })).toBe('lg');
+    expect(resolveWebSize({ layout: 'modal', webSize: 'iab_300x250', size: 'lg' })).toBe('md');
+    expect(resolveWebSize({ layout: 'modal', webSize: undefined, size: 'iab_320x50' })).toBe('md');
   });
 
   it('resolveWebContentLevel defaults to 3 (bottom) and supports 1 (top) and 2 (center)', () => {

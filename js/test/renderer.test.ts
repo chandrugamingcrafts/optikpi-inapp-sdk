@@ -895,6 +895,44 @@ describe('Modal renderer (Shadow DOM)', () => {
     handle.destroy();
   });
 
+  it('focuses image-only dialog when close and tappable media are absent', async () => {
+    const trigger = document.createElement('button');
+    trigger.type = 'button';
+    document.body.appendChild(trigger);
+    trigger.focus();
+
+    const content = parsePopupContent({
+      version: 1,
+      layout: 'imageOnly',
+      size: 'md',
+      webLayout: 'imageOnly',
+      image: { url: 'https://cdn.example/promo.png', alt: 'Promo' },
+      close: { show: false, position: 'topRight', tapOutsideToClose: false },
+      buttons: [],
+      theme: {
+        background: '#FFFFFF',
+        text: '#101828',
+        primary: '#7F56D9',
+        overlayOpacity: 0.5,
+        radius: 16
+      }
+    })!;
+    const handle = renderImageOnlyPopup(resolveWebPopup(content), {
+      onButtonClick: vi.fn(),
+      onImageTap: vi.fn(),
+      onDismiss: vi.fn()
+    });
+
+    await Promise.resolve();
+    await Promise.resolve();
+    const modal = handle.shadowRoot.querySelector<HTMLElement>('[data-testid="optikpi-modal"]')!;
+    expect(handle.shadowRoot.activeElement).toBe(modal);
+    expect(document.activeElement).not.toBe(trigger);
+
+    handle.destroy();
+    trigger.remove();
+  });
+
   it('wraps Tab focus within image-only dialogs', async () => {
     const content = parsePopupContent({
       version: 1,

@@ -24,15 +24,35 @@ class MemoryStorage implements StorageAdapter {
   }
 }
 
+function isStorageQuotaExceeded(error: unknown): boolean {
+  if (!(error instanceof DOMException)) return false;
+  return (
+    error.name === 'QuotaExceededError' ||
+    error.name === 'NS_ERROR_DOM_QUOTA_REACHED' ||
+    error.code === 22
+  );
+}
+
 export function createSafeStorage(preferred?: StorageAdapter): StorageAdapter {
   if (preferred) return preferred;
   try {
-    if (typeof globalThis.localStorage !== 'undefined') {
-      const testKey = 'optikpi_inapp.__test__';
-      globalThis.localStorage.setItem(testKey, '1');
-      globalThis.localStorage.removeItem(testKey);
-      return globalThis.localStorage;
+    const ls = globalThis.localStorage;
+    if (typeof ls === 'undefined') {
+      return new MemoryStorage();
     }
+    // Prove reads work even when the origin is out of quota.
+    ls.getItem('optikpi_inapp.__probe_read__');
+    const testKey = 'optikpi_inapp.__test__';
+    try {
+      ls.setItem(testKey, '1');
+      ls.removeItem(testKey);
+    } catch (error) {
+      if (isStorageQuotaExceeded(error)) {
+        return ls;
+      }
+      throw error;
+    }
+    return ls;
   } catch {
     // Fall back to in-memory storage when localStorage is unavailable or blocked.
   }
