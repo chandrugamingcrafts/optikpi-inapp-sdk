@@ -87,7 +87,11 @@ export class OptikpiInAppController {
       // Foreground is an explicit flush point, independent of popup fetch throttle.
       this.claimRetries = 0;
       void this.flushEvents();
-      this.tryPresentPending();
+      if (this.bfcacheClaimPending !== null) {
+        this.resumeBfcacheClaimOnForeground();
+      } else {
+        this.tryPresentPending();
+      }
       void this.fetchAndShowIfDue();
     }
   };
@@ -122,20 +126,48 @@ export class OptikpiInAppController {
 
   private resumeProvisionalImpressionAfterBfcache(): void {
     const suspended = this.bfcacheSuspendedImpression;
+    if (!suspended || !this.activeModal) {
+      this.bfcacheSuspendedImpression = null;
+      return;
+    }
+    if (this.doc.visibilityState !== 'visible') {
+      this.bfcacheClaimPending = suspended;
+      this.bfcacheSuspendedImpression = null;
+      return;
+    }
     this.bfcacheSuspendedImpression = null;
-    if (!suspended || !this.activeModal || this.doc.visibilityState !== 'visible') return;
 
     const claim = this.shownStore.claimShown(
       suspended.popup.id,
       suspended.popup.expiresAt ?? null
     );
-    if (claim === 'lost') return;
+    if (claim === 'lost') {
+      this.abandonBfcacheRestoredModal();
+      return;
+    }
     if (claim === 'contended') {
       this.bfcacheClaimPending = suspended;
       this.scheduleBfcacheClaimRetry();
       return;
     }
     this.scheduleImpressionAfterPaint(suspended.popup, suspended.context);
+  }
+
+  /** Drops a BFCache-restored modal that can no longer reclaim its once-only shown id. */
+  private abandonBfcacheRestoredModal(): void {
+    this.bfcacheSuspendedImpression = null;
+    this.bfcacheClaimPending = null;
+    this.cancelClaimRetry();
+    if (!this.activeModal) return;
+    this.closeActiveModal();
+  }
+
+  private resumeBfcacheClaimOnForeground(): void {
+    if (this.bfcacheClaimPending === null) return;
+    this.retryBfcacheShownClaim();
+    if (this.bfcacheClaimPending !== null && this.claimRetryTimer === null) {
+      this.scheduleBfcacheClaimRetry();
+    }
   }
 
   private scheduleBfcacheClaimRetry(): void {
@@ -154,7 +186,12 @@ export class OptikpiInAppController {
 
   private retryBfcacheShownClaim(): void {
     const pending = this.bfcacheClaimPending;
-    if (!pending || !this.activeModal || this.doc.visibilityState !== 'visible') {
+    if (!pending) return;
+    if (!this.activeModal) {
+      this.bfcacheClaimPending = null;
+      return;
+    }
+    if (this.doc.visibilityState !== 'visible') {
       return;
     }
 
@@ -164,6 +201,10 @@ export class OptikpiInAppController {
     );
     if (claim === 'contended') {
       this.scheduleBfcacheClaimRetry();
+      return;
+    }
+    if (claim === 'lost') {
+      this.abandonBfcacheRestoredModal();
       return;
     }
     if (claim !== 'won') {
