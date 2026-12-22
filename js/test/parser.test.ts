@@ -32,6 +32,31 @@ describe('web resolution & sample fixtures', () => {
     expect(wrapped).toEqual(direct);
   });
 
+  it('preserves explicit webContentLevel for text-only legacy-placement modals', () => {
+    const content = parsePopupContent({
+      version: 1,
+      layout: 'modal',
+      size: 'md',
+      webContentLevel: 2,
+      title: 'Centred copy',
+      body: 'No media on this Web modal',
+      theme: {
+        background: '#FFFFFF',
+        text: '#101828',
+        primary: '#7F56D9',
+        overlayOpacity: 0.5,
+        radius: 16
+      },
+      buttons: [{ label: 'Ok', style: 'primary', action: { type: 'dismiss' } }]
+    });
+    expect(content).not.toBeNull();
+    expect(resolveMediaPlacement(content!, 'web')).toBe('modal');
+    const resolved = resolveWebPopup(content!);
+    expect(resolved.legacyStacked).toBe(true);
+    expect(resolved.showMedia).toBe(false);
+    expect(resolved.contentLevel).toBe(2);
+  });
+
   it('treats legacy rows without placement or overlay as stacked (not full-bleed)', () => {
     const content = parsePopupContent(sampleLegacyStackedModal);
     expect(content).not.toBeNull();

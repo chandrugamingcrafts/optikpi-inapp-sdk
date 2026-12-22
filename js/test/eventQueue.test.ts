@@ -1224,6 +1224,29 @@ describe('EventQueue', () => {
     expect(tokens).toEqual(['tok1', 'tok1-refreshed']);
   });
 
+  it('allows a later eligible flush after a skipped ineligible idle flush', async () => {
+    const storage = createMemoryStorage();
+    const queue = new EventQueue({ storage });
+    const fetchMock = vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response(null, { status: 204 }));
+    const client = new PopupClient(fetchMock);
+
+    await queue.flush(client, ctxPlayer1, undefined, () => false);
+    queue.enqueue(
+      {
+        trackingId: 'trk_after_ineligible',
+        type: 'click',
+        at: '2026-10-28T09:20:02.000Z',
+        buttonIndex: 0
+      },
+      ctxPlayer1
+    );
+    await queue.flush(client, ctxPlayer1);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const body = JSON.parse(fetchMock.mock.calls[0]?.[1]?.body as string) as { events: PopupEvent[] };
+    expect(body.events.some((event) => event.trackingId === 'trk_after_ineligible')).toBe(true);
+  });
+
   it('ignores auth failure from a pending flush when the ingest endpoint changes', async () => {
     const storage = createMemoryStorage();
     const queue = new EventQueue({ storage });

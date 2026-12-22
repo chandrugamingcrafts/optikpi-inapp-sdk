@@ -1588,6 +1588,59 @@ describe('PopupClient & fetch lifecycle', () => {
     sdk2.logout();
   });
 
+  it('releases provisional shown on BFCache pagehide and reclaims on pageshow', async () => {
+    vi.useFakeTimers();
+    const storage = createMemoryStorage();
+    const paintFrames = createSyncDoubleRaf();
+    const fetchMock = vi.fn<typeof globalThis.fetch>().mockImplementation(async (url) => {
+      if (String(url).endsWith('/v1/inapp/popups')) {
+        return new Response(
+          JSON.stringify({
+            popups: [
+              {
+                id: 'pop_bfcache',
+                trackingId: 'trk_bfcache',
+                createdAt: '2026-10-29T10:00:00Z',
+                content: { version: 1, layout: 'modal', size: 'md', title: 'BFCache' }
+              }
+            ],
+            nextCheckAfterSec: 60
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(null, { status: 204 });
+    });
+
+    const sdk = new OptikpiInAppController({
+      storage,
+      requestAnimationFrame: paintFrames.requestAnimationFrame,
+      cancelAnimationFrame: paintFrames.cancelAnimationFrame
+    });
+    await sdk.init({
+      apiKey: 'key',
+      playerToken: makeToken('p1', 'w1'),
+      baseUrl: 'https://dev.optikpi.com/apigw',
+      fetch: fetchMock
+    });
+    expect(storage.getItem('optikpi_inapp.shown') ?? '').toContain('pop_bfcache');
+
+    const pagehide = new Event('pagehide') as PageTransitionEvent;
+    Object.defineProperty(pagehide, 'persisted', { value: true, configurable: true });
+    window.dispatchEvent(pagehide);
+    expect(storage.getItem('optikpi_inapp.shown') ?? '').not.toContain('pop_bfcache');
+
+    const pageshow = new Event('pageshow') as PageTransitionEvent;
+    Object.defineProperty(pageshow, 'persisted', { value: true, configurable: true });
+    window.dispatchEvent(pageshow);
+    paintFrames.flushFrames();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(storage.getItem('optikpi_inapp.shown') ?? '').toContain('pop_bfcache');
+
+    sdk.logout();
+    vi.useRealTimers();
+  });
+
   it('releases shown when pagehide happens before the second paint frame', async () => {
     const storage = createMemoryStorage();
     const paintFrames = createSyncDoubleRaf();

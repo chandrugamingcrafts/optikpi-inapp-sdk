@@ -1284,6 +1284,10 @@ export class EventQueue {
       return this.flushing;
     }
 
+    if (request.isEligible && !request.isEligible()) {
+      return Promise.resolve();
+    }
+
     const run = (async () => {
       try {
         let current: FlushRequest = request;

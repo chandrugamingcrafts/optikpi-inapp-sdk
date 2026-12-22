@@ -53,6 +53,8 @@ export class OptikpiInAppController {
   private popupFetchGeneration = 0;
   /** Popup awaiting the second paint frame before impression is recorded. */
   private impressionPending: { popup: InAppPopup; context: RequestContext } | null = null;
+  /** Provisional popup frozen into BFCache before impression confirmation. */
+  private bfcacheSuspendedImpression: { popup: InAppPopup; context: RequestContext } | null = null;
 
   private static readonly CLAIM_RETRY_MS = 50;
   /** Covers the shared mutex TTL so a busy lock does not wait for the next fetch. */
@@ -88,18 +90,57 @@ export class OptikpiInAppController {
     }
   };
 
+  private pageTransitionPersisted(event: Event): boolean {
+    return 'persisted' in event && Boolean((event as PageTransitionEvent).persisted);
+  }
+
   private readonly handlePageHide = (event: Event): void => {
-    if (event instanceof PageTransitionEvent && event.persisted) return;
+    if (this.pageTransitionPersisted(event)) {
+      this.suspendProvisionalImpressionForBfcache();
+      return;
+    }
+    this.bfcacheSuspendedImpression = null;
     this.cancelPendingImpression();
     this.eventQueue.prepareForUnloadFlush();
     if (!this.context || !this.client || this.authPaused) return;
     void this.flushEvents({ keepalive: true });
   };
 
+  private readonly handlePageShow = (event: Event): void => {
+    if (!this.pageTransitionPersisted(event)) return;
+    void this.resumeProvisionalImpressionAfterBfcache();
+  };
+
+  private suspendProvisionalImpressionForBfcache(): void {
+    if (this.impressionPending) {
+      this.bfcacheSuspendedImpression = { ...this.impressionPending };
+      this.cancelPendingImpression();
+    }
+  }
+
+  private resumeProvisionalImpressionAfterBfcache(): void {
+    const suspended = this.bfcacheSuspendedImpression;
+    this.bfcacheSuspendedImpression = null;
+    if (!suspended || !this.activeModal || this.doc.visibilityState !== 'visible') return;
+
+    const claim = this.shownStore.claimShown(
+      suspended.popup.id,
+      suspended.popup.expiresAt ?? null
+    );
+    if (claim === 'lost') return;
+    if (claim === 'contended') {
+      this.pendingPopup = { popup: suspended.popup, context: suspended.context };
+      this.scheduleClaimRetry();
+      return;
+    }
+    this.scheduleImpressionAfterPaint(suspended.popup, suspended.context);
+  }
+
   private attachLifecycleListeners(): void {
     if (this.listenersAttached) return;
     this.doc?.addEventListener?.('visibilitychange', this.handleVisibilityChange);
     this.win?.addEventListener?.('pagehide', this.handlePageHide);
+    this.win?.addEventListener?.('pageshow', this.handlePageShow);
     this.listenersAttached = true;
   }
 
@@ -107,6 +148,7 @@ export class OptikpiInAppController {
     if (!this.listenersAttached) return;
     this.doc?.removeEventListener?.('visibilitychange', this.handleVisibilityChange);
     this.win?.removeEventListener?.('pagehide', this.handlePageHide);
+    this.win?.removeEventListener?.('pageshow', this.handlePageShow);
     this.listenersAttached = false;
   }
 
@@ -258,6 +300,7 @@ export class OptikpiInAppController {
   }
 
   private closeActiveModal(options?: { fromUserInteraction?: boolean }): void {
+    this.bfcacheSuspendedImpression = null;
     if (options?.fromUserInteraction) {
       this.confirmPendingImpressionIfNeeded();
     } else {

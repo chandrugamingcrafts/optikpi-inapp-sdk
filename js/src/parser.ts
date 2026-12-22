@@ -993,7 +993,9 @@ export function resolveWebPopup(content: PopupContent): ResolvedWebPopup {
     usesLegacyStackedPopupForLayout(content, 'modal', 'web') &&
     !legacyStackedBlockedByColorOnlyFlag(content, 'web');
   const showMedia = usesDisplayedFullBleedBackgroundMedia(content, 'web');
-  const resolvedContentLevel = legacyStacked ? 3 : resolveWebContentLevel(content);
+  const hasLegacyBandMedia = Boolean(image?.url || video?.url);
+  const resolvedContentLevel =
+    legacyStacked && hasLegacyBandMedia ? 3 : resolveWebContentLevel(content);
 
   const buttons = content.buttons.slice(0, 2).map((button) => ({
     label: button.label,
