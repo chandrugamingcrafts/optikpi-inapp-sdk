@@ -2280,6 +2280,46 @@ describe('ShownStore cross-tab sync', () => {
     vi.useRealTimers();
   });
 
+  it('retries releaseShown when the release intent could not be published', async () => {
+    vi.useFakeTimers();
+    const backing = createMemoryStorage();
+    backing.setItem(ShownStore.STORAGE_KEY, JSON.stringify(['pop_intent_retry']));
+    let lockBusy = true;
+    let failIntentWrite = true;
+    const lockHeldAt = Date.now();
+    const storage: StorageAdapter = {
+      getItem: (k) => {
+        if (k === 'optikpi_inapp.lock' && lockBusy) return `${lockHeldAt}-busy`;
+        return backing.getItem(k);
+      },
+      setItem: (k, v) => {
+        if (failIntentWrite && k.startsWith(ShownStore.RELEASE_INTENTS_KEY)) {
+          throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+        }
+        backing.setItem(k, v);
+      },
+      removeItem: (k) => backing.removeItem(k)
+    };
+    const store = new ShownStore(storage);
+    expect(store.has('pop_intent_retry')).toBe(true);
+
+    store.releaseShown('pop_intent_retry');
+    expect(backing.getItem(ShownStore.STORAGE_KEY) ?? '').toContain('pop_intent_retry');
+    expect(backing.getItem(`${ShownStore.RELEASE_INTENTS_KEY}.pop_intent_retry`)).toBeNull();
+
+    lockBusy = false;
+    failIntentWrite = false;
+    await vi.advanceTimersByTimeAsync(50);
+    expect(backing.getItem(ShownStore.STORAGE_KEY) ?? '').not.toContain('pop_intent_retry');
+
+    const reopened = new ShownStore(storage);
+    expect(reopened.has('pop_intent_retry')).toBe(false);
+    expect(reopened.claimShown('pop_intent_retry')).toBe('won');
+    store.dispose();
+    reopened.dispose();
+    vi.useRealTimers();
+  });
+
   it('retries releaseShown when the storage mutex is busy', async () => {
     vi.useFakeTimers();
     const backing = createMemoryStorage();

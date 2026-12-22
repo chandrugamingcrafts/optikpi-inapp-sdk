@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { clampNextCheckAfterSec, PopupClient, PopupHttpError } from '../src/client';
 import { OptikpiInAppController } from '../src/sdk';
-import { EventQueue, type StorageAdapter } from '../src/storage';
+import { EventQueue, ShownStore, type StorageAdapter } from '../src/storage';
 import { SDK_HEADER_VALUE } from '../src/version';
 
 function makeToken(sub: string, wid: string, exp = 9999999999): string {
@@ -2287,6 +2287,205 @@ describe('PopupClient & fetch lifecycle', () => {
     expect(backing.getItem(EventQueue.TRACKED_KEY) ?? '').toContain('trk_bfcache_a:impression');
     expect(backing.getItem('optikpi_inapp.shown') ?? '').toContain('pop_bfcache_a');
     sdk.logout();
+    vi.useRealTimers();
+  });
+
+  it('cancels a newer popup paint impression when showTest replaces it while BFCache finalize is pending', async () => {
+    vi.useFakeTimers();
+    const backing = createMemoryStorage();
+    let lockBusy = false;
+    let lockHeldAt = 0;
+    const storage: StorageAdapter = {
+      getItem: (k) => {
+        if (k === 'optikpi_inapp.lock' && lockBusy) return `${lockHeldAt}-busy`;
+        return backing.getItem(k);
+      },
+      setItem: (k, v) => backing.setItem(k, v),
+      removeItem: (k) => backing.removeItem(k)
+    };
+    const paintFrames = createSyncDoubleRaf();
+    let popupGets = 0;
+    const fetchMock = vi.fn<typeof globalThis.fetch>().mockImplementation(async (url) => {
+      if (String(url).endsWith('/v1/inapp/popups')) {
+        popupGets += 1;
+        if (popupGets === 1) {
+          return new Response(
+            JSON.stringify({
+              popups: [
+                {
+                  id: 'pop_bfcache_showtest_a',
+                  trackingId: 'trk_bfcache_showtest_a',
+                  createdAt: '2026-10-29T10:00:00Z',
+                  content: {
+                    version: 1,
+                    layout: 'modal',
+                    size: 'md',
+                    title: 'Popup A',
+                    buttons: [{ label: 'Go', style: 'primary', action: { type: 'dismiss' } }]
+                  }
+                }
+              ],
+              nextCheckAfterSec: 60
+            }),
+            { status: 200 }
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            popups: [
+              {
+                id: 'pop_bfcache_showtest_b',
+                trackingId: 'trk_bfcache_showtest_b',
+                createdAt: '2026-10-29T11:00:00Z',
+                content: {
+                  version: 1,
+                  layout: 'modal',
+                  size: 'md',
+                  title: 'Popup B'
+                }
+              }
+            ],
+            nextCheckAfterSec: 60
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(null, { status: 204 });
+    });
+
+    const sdk = new OptikpiInAppController({
+      storage,
+      requestAnimationFrame: paintFrames.requestAnimationFrame,
+      cancelAnimationFrame: paintFrames.cancelAnimationFrame
+    });
+    await sdk.init({
+      apiKey: 'key',
+      playerToken: makeToken('p1', 'w1'),
+      baseUrl: 'https://dev.optikpi.com/apigw',
+      fetch: fetchMock
+    });
+
+    const pagehide = new Event('pagehide') as PageTransitionEvent;
+    Object.defineProperty(pagehide, 'persisted', { value: true, configurable: true });
+    window.dispatchEvent(pagehide);
+
+    lockBusy = true;
+    lockHeldAt = Date.now();
+    const pageshow = new Event('pageshow') as PageTransitionEvent;
+    Object.defineProperty(pageshow, 'persisted', { value: true, configurable: true });
+    window.dispatchEvent(pageshow);
+
+    document
+      .querySelector('[data-optikpi-inapp-host]')!
+      .shadowRoot!.querySelector<HTMLButtonElement>('[data-testid="optikpi-button-0"]')!
+      .click();
+
+    lockBusy = false;
+    await sdk.setPlayerToken(makeToken('p1', 'w1'));
+    expect(backing.getItem('optikpi_inapp.shown') ?? '').toContain('pop_bfcache_showtest_b');
+
+    sdk.showTest({
+      version: 1,
+      layout: 'modal',
+      size: 'sm',
+      title: 'Preview'
+    });
+    paintFrames.flushFrames();
+    await vi.advanceTimersByTimeAsync(50);
+
+    expect(backing.getItem(EventQueue.TRACKED_KEY) ?? '').not.toContain('trk_bfcache_showtest_b:impression');
+    expect(backing.getItem('optikpi_inapp.shown') ?? '').not.toContain('pop_bfcache_showtest_b');
+    sdk.logout();
+    vi.useRealTimers();
+  });
+
+  it('persists earned BFCache finalization across non-persisted navigation', async () => {
+    vi.useFakeTimers();
+    const backing = createMemoryStorage();
+    let lockBusy = false;
+    let lockHeldAt = 0;
+    const storage: StorageAdapter = {
+      getItem: (k) => {
+        if (k === 'optikpi_inapp.lock' && lockBusy) return `${lockHeldAt}-busy`;
+        return backing.getItem(k);
+      },
+      setItem: (k, v) => backing.setItem(k, v),
+      removeItem: (k) => backing.removeItem(k)
+    };
+    const paintFrames = createSyncDoubleRaf();
+    const fetchMock = vi.fn<typeof globalThis.fetch>().mockImplementation(async (url) => {
+      if (String(url).endsWith('/v1/inapp/popups')) {
+        return new Response(
+          JSON.stringify({
+            popups: [
+              {
+                id: 'pop_bfcache_nav',
+                trackingId: 'trk_bfcache_nav',
+                createdAt: '2026-10-29T10:00:00Z',
+                content: {
+                  version: 1,
+                  layout: 'modal',
+                  size: 'md',
+                  title: 'Navigate away',
+                  buttons: [{ label: 'Go', style: 'primary', action: { type: 'dismiss' } }]
+                }
+              }
+            ],
+            nextCheckAfterSec: 60
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(null, { status: 204 });
+    });
+
+    const sdk = new OptikpiInAppController({
+      storage,
+      requestAnimationFrame: paintFrames.requestAnimationFrame,
+      cancelAnimationFrame: paintFrames.cancelAnimationFrame
+    });
+    await sdk.init({
+      apiKey: 'key',
+      playerToken: makeToken('p1', 'w1'),
+      baseUrl: 'https://dev.optikpi.com/apigw',
+      fetch: fetchMock
+    });
+
+    const pagehidePersisted = new Event('pagehide') as PageTransitionEvent;
+    Object.defineProperty(pagehidePersisted, 'persisted', { value: true, configurable: true });
+    window.dispatchEvent(pagehidePersisted);
+
+    lockBusy = true;
+    lockHeldAt = Date.now();
+    const pageshow = new Event('pageshow') as PageTransitionEvent;
+    Object.defineProperty(pageshow, 'persisted', { value: true, configurable: true });
+    window.dispatchEvent(pageshow);
+
+    document
+      .querySelector('[data-optikpi-inapp-host]')!
+      .shadowRoot!.querySelector<HTMLButtonElement>('[data-testid="optikpi-button-0"]')!
+      .click();
+
+    lockBusy = false;
+    window.dispatchEvent(new Event('pagehide'));
+    expect(backing.getItem(ShownStore.BFCACHE_EARNED_IMPRESSION_KEY) ?? '').toContain('pop_bfcache_nav');
+
+    const resumed = new OptikpiInAppController({
+      storage,
+      requestAnimationFrame: paintFrames.requestAnimationFrame,
+      cancelAnimationFrame: paintFrames.cancelAnimationFrame
+    });
+    await resumed.init({
+      apiKey: 'key',
+      playerToken: makeToken('p1', 'w1'),
+      baseUrl: 'https://dev.optikpi.com/apigw',
+      fetch: fetchMock
+    });
+    await vi.advanceTimersByTimeAsync(50);
+    paintFrames.flushFrames();
+    expect(backing.getItem(EventQueue.TRACKED_KEY) ?? '').toContain('trk_bfcache_nav:impression');
+    expect(backing.getItem('optikpi_inapp.shown') ?? '').toContain('pop_bfcache_nav');
+    resumed.logout();
     vi.useRealTimers();
   });
 
