@@ -433,13 +433,9 @@ export class OptikpiInAppController {
       this.confirmPendingImpressionIfNeeded();
       this.bfcacheClaimPending = null;
     } else {
-      if (this.bfcacheClaimPending !== null || this.bfcacheSuspendedImpression !== null) {
-        this.promoteBfcacheProvisionalForInteraction();
-        this.confirmPendingImpressionIfNeeded();
-      } else {
-        this.cancelPendingImpression();
-      }
       this.bfcacheClaimPending = null;
+      this.cancelClaimRetry();
+      this.cancelPendingImpression();
     }
     this.cancelAutoDismiss();
     if (this.activeModal) {
@@ -476,6 +472,11 @@ export class OptikpiInAppController {
       this.shownStore.releaseShown(pending.popup.id);
       return;
     }
+    if (this.popupExpired(pending.popup)) {
+      this.shownStore.releaseShown(pending.popup.id);
+      this.teardownActiveModalWithoutSideEffects();
+      return;
+    }
 
     this.trackEvent(
       {
@@ -486,6 +487,14 @@ export class OptikpiInAppController {
       pending.context
     );
     this.scheduleAutoDismiss(pending.popup, pending.context);
+  }
+
+  private teardownActiveModalWithoutSideEffects(): void {
+    this.cancelAutoDismiss();
+    if (this.activeModal) {
+      this.activeModal.destroy();
+      this.activeModal = null;
+    }
   }
 
   private recordImpressionAfterPaint(popup: InAppPopup, context: RequestContext): void {
@@ -514,6 +523,11 @@ export class OptikpiInAppController {
           if (pending) {
             this.shownStore.releaseShown(pending.popup.id);
           }
+          return;
+        }
+        if (this.popupExpired(pending.popup)) {
+          this.shownStore.releaseShown(pending.popup.id);
+          this.teardownActiveModalWithoutSideEffects();
           return;
         }
 

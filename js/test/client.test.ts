@@ -1918,6 +1918,118 @@ describe('PopupClient & fetch lifecycle', () => {
     vi.useRealTimers();
   });
 
+  it('does not confirm BFCache reclaim on programmatic logout', async () => {
+    vi.useFakeTimers();
+    const backing = createMemoryStorage();
+    let lockBusy = false;
+    let lockHeldAt = 0;
+    const storage: StorageAdapter = {
+      getItem: (k) => {
+        if (k === 'optikpi_inapp.lock' && lockBusy) return `${lockHeldAt}-busy`;
+        return backing.getItem(k);
+      },
+      setItem: (k, v) => backing.setItem(k, v),
+      removeItem: (k) => backing.removeItem(k)
+    };
+    const paintFrames = createSyncDoubleRaf();
+    const fetchMock = vi.fn<typeof globalThis.fetch>().mockImplementation(async (url) => {
+      if (String(url).endsWith('/v1/inapp/popups')) {
+        return new Response(
+          JSON.stringify({
+            popups: [
+              {
+                id: 'pop_bfcache_logout',
+                trackingId: 'trk_bfcache_logout',
+                createdAt: '2026-10-29T10:00:00Z',
+                content: { version: 1, layout: 'modal', size: 'md', title: 'Logout pending' }
+              }
+            ],
+            nextCheckAfterSec: 60
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(null, { status: 204 });
+    });
+
+    const sdk = new OptikpiInAppController({
+      storage,
+      requestAnimationFrame: paintFrames.requestAnimationFrame,
+      cancelAnimationFrame: paintFrames.cancelAnimationFrame
+    });
+    await sdk.init({
+      apiKey: 'key',
+      playerToken: makeToken('p1', 'w1'),
+      baseUrl: 'https://dev.optikpi.com/apigw',
+      fetch: fetchMock
+    });
+
+    const pagehide = new Event('pagehide') as PageTransitionEvent;
+    Object.defineProperty(pagehide, 'persisted', { value: true, configurable: true });
+    window.dispatchEvent(pagehide);
+
+    lockBusy = true;
+    lockHeldAt = Date.now();
+    const pageshow = new Event('pageshow') as PageTransitionEvent;
+    Object.defineProperty(pageshow, 'persisted', { value: true, configurable: true });
+    window.dispatchEvent(pageshow);
+
+    sdk.logout();
+    expect(document.querySelector('[data-optikpi-inapp-host]')).toBeNull();
+    expect(backing.getItem(EventQueue.TRACKED_KEY) ?? '').not.toContain('trk_bfcache_logout:impression');
+    vi.useRealTimers();
+  });
+
+  it('does not record impression when paint frames resume after expiry', async () => {
+    let nowMs = 1_000_000;
+    const storage = createMemoryStorage();
+    const paintFrames = createSyncDoubleRaf();
+    const fetchMock = vi.fn<typeof globalThis.fetch>().mockImplementation(async (url) => {
+      if (String(url).endsWith('/v1/inapp/popups')) {
+        return new Response(
+          JSON.stringify({
+            popups: [
+              {
+                id: 'pop_frame_expired',
+                trackingId: 'trk_frame_expired',
+                createdAt: '2026-10-29T10:00:00Z',
+                expiresAt: new Date(nowMs + 60_000).toISOString(),
+                content: { version: 1, layout: 'modal', size: 'md', title: 'Frame expiry' }
+              }
+            ],
+            nextCheckAfterSec: 60
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(null, { status: 204 });
+    });
+
+    const sdk = new OptikpiInAppController({
+      storage,
+      now: () => nowMs,
+      requestAnimationFrame: paintFrames.requestAnimationFrame,
+      cancelAnimationFrame: paintFrames.cancelAnimationFrame
+    });
+    await sdk.init({
+      apiKey: 'key',
+      playerToken: makeToken('p1', 'w1'),
+      baseUrl: 'https://dev.optikpi.com/apigw',
+      fetch: fetchMock
+    });
+    expect(document.querySelector('[data-optikpi-inapp-host]')).not.toBeNull();
+
+    Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+    nowMs += 120_000;
+    Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+    paintFrames.flushFrames();
+
+    expect(document.querySelector('[data-optikpi-inapp-host]')).toBeNull();
+    expect(storage.getItem(EventQueue.TRACKED_KEY) ?? '').not.toContain('trk_frame_expired:impression');
+    expect(storage.getItem('optikpi_inapp.shown') ?? '').not.toContain('pop_frame_expired');
+    sdk.logout();
+  });
+
   it('resumes BFCache shown reclaim after the tab becomes visible again', async () => {
     vi.useFakeTimers();
     const backing = createMemoryStorage();
