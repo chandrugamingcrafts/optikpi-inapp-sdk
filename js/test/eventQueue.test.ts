@@ -2143,6 +2143,37 @@ describe('ShownStore cross-tab sync', () => {
     reopened.dispose();
   });
 
+  it('does not let a stale deferred release erase a newer shown claim', async () => {
+    vi.useFakeTimers();
+    const backing = createMemoryStorage();
+    backing.setItem(ShownStore.STORAGE_KEY, JSON.stringify(['pop_stale_release']));
+    let lockBusy = true;
+    const lockHeldAt = Date.now();
+    const storage: StorageAdapter = {
+      getItem: (k) => {
+        if (k === 'optikpi_inapp.lock' && lockBusy) return `${lockHeldAt}-busy`;
+        return backing.getItem(k);
+      },
+      setItem: (k, v) => backing.setItem(k, v),
+      removeItem: (k) => backing.removeItem(k)
+    };
+
+    const storeA = new ShownStore(storage);
+    storeA.releaseShown('pop_stale_release');
+    expect(backing.getItem(ShownStore.STORAGE_KEY) ?? '').toContain('pop_stale_release');
+
+    lockBusy = false;
+    const storeB = new ShownStore(storage);
+    expect(storeB.claimShown('pop_stale_release')).toBe('won');
+    expect(backing.getItem(ShownStore.STORAGE_KEY) ?? '').toContain('pop_stale_release');
+
+    await vi.advanceTimersByTimeAsync(50);
+    expect(backing.getItem(ShownStore.STORAGE_KEY) ?? '').toContain('pop_stale_release');
+    storeA.dispose();
+    storeB.dispose();
+    vi.useRealTimers();
+  });
+
   it('retries releaseShown when the storage mutex is busy', async () => {
     vi.useFakeTimers();
     const backing = createMemoryStorage();

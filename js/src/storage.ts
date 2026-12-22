@@ -684,6 +684,20 @@ export class ShownStore {
         this.storage,
         () => {
           const entries = this.readPruneMaybePersist();
+          if (this.pendingReleaseIds.has(id)) {
+            const releaseAction = this.evaluateDeferredRelease(id, entries);
+            if (releaseAction === 'abort') {
+              this.pendingReleaseIds.delete(id);
+              this.cache = new Set(this.entryIds(entries));
+              return;
+            }
+            if (releaseAction === 'done') {
+              this.pendingReleaseIds.delete(id);
+              this.clearReleaseIntent(id);
+              this.cache = new Set(this.entryIds(entries));
+              return;
+            }
+          }
           entries.delete(id);
           this.cache = new Set(this.entryIds(entries));
           if (!this.writeEntries(entries)) {
@@ -714,6 +728,28 @@ export class ShownStore {
   private cancelPendingRelease(id: string): void {
     this.pendingReleaseIds.delete(id);
     this.clearReleaseIntent(id);
+  }
+
+  private hasDurableReleaseIntent(id: string): boolean {
+    if (this.readReleaseIntentManifestIds().includes(id)) return true;
+    try {
+      return this.storage.getItem(this.releaseIntentRecordKey(id)) !== null;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Deferred releases may only remove storage when a durable rollback intent still exists.
+   * If another tab consumed the intent and claimed the popup, abandon the stale retry.
+   */
+  private evaluateDeferredRelease(
+    id: string,
+    entries: Map<string, number>
+  ): 'proceed' | 'abort' | 'done' {
+    if (!entries.has(id)) return 'done';
+    if (this.hasDurableReleaseIntent(id)) return 'proceed';
+    return 'abort';
   }
 
   private scheduleReleaseRetry(): void {

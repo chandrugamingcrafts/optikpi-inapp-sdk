@@ -137,6 +137,11 @@ export class OptikpiInAppController {
     }
     this.bfcacheSuspendedImpression = null;
 
+    if (this.popupExpired(suspended.popup)) {
+      this.abandonBfcacheRestoredModal();
+      return;
+    }
+
     const claim = this.shownStore.claimShown(
       suspended.popup.id,
       suspended.popup.expiresAt ?? null
@@ -192,6 +197,11 @@ export class OptikpiInAppController {
       return;
     }
     if (this.doc.visibilityState !== 'visible') {
+      return;
+    }
+
+    if (this.popupExpired(pending.popup)) {
+      this.abandonBfcacheRestoredModal();
       return;
     }
 
@@ -380,13 +390,56 @@ export class OptikpiInAppController {
     setDebugEnabled(enabled);
   }
 
+  private popupExpired(popup: InAppPopup): boolean {
+    return Boolean(popup.expiresAt && popup.expiresAt.getTime() <= this.now());
+  }
+
+  private promoteBfcacheProvisionalForInteraction(): void {
+    if (this.impressionPending) {
+      if (this.popupExpired(this.impressionPending.popup)) {
+        this.abandonBfcacheRestoredModal();
+      }
+      return;
+    }
+    if (this.bfcacheClaimPending !== null) {
+      this.retryBfcacheShownClaim();
+    }
+    const source = this.bfcacheClaimPending ?? this.bfcacheSuspendedImpression;
+    if (!source || this.impressionPending) return;
+    if (this.popupExpired(source.popup)) {
+      this.abandonBfcacheRestoredModal();
+      return;
+    }
+
+    const claim = this.shownStore.claimShown(
+      source.popup.id,
+      source.popup.expiresAt ?? null
+    );
+    if (claim === 'lost') {
+      this.abandonBfcacheRestoredModal();
+      return;
+    }
+    if (claim === 'won') {
+      this.bfcacheClaimPending = null;
+      this.bfcacheSuspendedImpression = null;
+    }
+    this.impressionPending = { popup: source.popup, context: source.context };
+  }
+
   private closeActiveModal(options?: { fromUserInteraction?: boolean }): void {
     this.bfcacheSuspendedImpression = null;
-    this.bfcacheClaimPending = null;
     if (options?.fromUserInteraction) {
+      this.promoteBfcacheProvisionalForInteraction();
       this.confirmPendingImpressionIfNeeded();
+      this.bfcacheClaimPending = null;
     } else {
-      this.cancelPendingImpression();
+      if (this.bfcacheClaimPending !== null || this.bfcacheSuspendedImpression !== null) {
+        this.promoteBfcacheProvisionalForInteraction();
+        this.confirmPendingImpressionIfNeeded();
+      } else {
+        this.cancelPendingImpression();
+      }
+      this.bfcacheClaimPending = null;
     }
     this.cancelAutoDismiss();
     if (this.activeModal) {
