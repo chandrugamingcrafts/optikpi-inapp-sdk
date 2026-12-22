@@ -765,6 +765,9 @@ export class ShownStore {
   }
 
   private cancelPendingRelease(id: string): void {
+    if (!this.pendingReleaseIds.has(id)) {
+      return;
+    }
     this.pendingReleaseIds.delete(id);
     this.clearReleaseIntent(id);
   }

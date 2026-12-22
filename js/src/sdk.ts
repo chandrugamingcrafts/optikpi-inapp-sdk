@@ -41,6 +41,8 @@ export class OptikpiInAppController {
   private lastFetchAtMs = 0;
   private nextCheckAfterSec = DEFAULT_NEXT_CHECK_SEC;
   private activeModal: ModalHandle | null = null;
+  /** Popup id rendered in `activeModal`, so teardown can avoid closing a newer modal. */
+  private activePopupId: string | null = null;
   /** Popup waiting to be shown once the tab is visible and no modal is open. */
   private pendingPopup: { popup: InAppPopup; context: RequestContext } | null = null;
   /** Retries a claim that lost the storage mutex before anyone stored the popup id. */
@@ -61,6 +63,8 @@ export class OptikpiInAppController {
   private bfcacheClaimPending: { popup: InAppPopup; context: RequestContext } | null = null;
   /** User interaction on a contended BFCache reclaim — finalize impression after claim wins. */
   private bfcacheFinalizeAfterClaim: { popup: InAppPopup; context: RequestContext } | null = null;
+  /** Popup id frozen with the BFCache entry; used to avoid tearing down a later modal. */
+  private bfcacheRestoredPopupId: string | null = null;
 
   private static readonly CLAIM_RETRY_MS = 50;
   /** Covers the shared mutex TTL so a busy lock does not wait for the next fetch. */
@@ -122,6 +126,9 @@ export class OptikpiInAppController {
   };
 
   private suspendProvisionalImpressionForBfcache(): void {
+    if (this.activePopupId) {
+      this.bfcacheRestoredPopupId = this.activePopupId;
+    }
     if (this.impressionPending) {
       this.bfcacheSuspendedImpression = { ...this.impressionPending };
       this.cancelPendingImpression();
@@ -162,14 +169,25 @@ export class OptikpiInAppController {
     this.scheduleImpressionAfterPaint(suspended.popup, suspended.context);
   }
 
-  /** Drops a BFCache-restored modal that can no longer reclaim its once-only shown id. */
-  private abandonBfcacheRestoredModal(): void {
+  private abandonBfcacheClaimState(): void {
     this.bfcacheSuspendedImpression = null;
     this.bfcacheClaimPending = null;
     this.bfcacheFinalizeAfterClaim = null;
+    this.bfcacheRestoredPopupId = null;
     this.cancelBfcacheClaimRetry();
-    if (!this.activeModal) return;
-    this.closeActiveModal();
+  }
+
+  /** Drops a BFCache-restored modal that can no longer reclaim its once-only shown id. */
+  private abandonBfcacheRestoredModal(): void {
+    const bfcachePopupId =
+      this.bfcacheClaimPending?.popup.id ??
+      this.bfcacheSuspendedImpression?.popup.id ??
+      this.bfcacheFinalizeAfterClaim?.popup.id ??
+      this.bfcacheRestoredPopupId;
+    this.abandonBfcacheClaimState();
+    if (bfcachePopupId && this.activePopupId === bfcachePopupId && this.activeModal) {
+      this.closeActiveModal();
+    }
   }
 
   private resumeBfcacheClaimOnForeground(): void {
@@ -242,7 +260,9 @@ export class OptikpiInAppController {
     if (finalize) {
       this.bfcacheFinalizeAfterClaim = null;
       if (!this.popupExpired(finalize.popup)) {
-        this.recordImpressionAfterPaint(finalize.popup, finalize.context);
+        this.recordImpressionAfterPaint(finalize.popup, finalize.context, {
+          armAutoDismiss: false
+        });
       }
       return;
     }
@@ -411,6 +431,7 @@ export class OptikpiInAppController {
       this.doc
     );
     this.activeModal = handle;
+    this.activePopupId = null;
     return handle;
   }
 
@@ -484,6 +505,7 @@ export class OptikpiInAppController {
       this.activeModal.destroy();
       this.activeModal = null;
     }
+    this.activePopupId = null;
   }
 
   private cancelImpressionFrames(): void {
@@ -537,9 +559,14 @@ export class OptikpiInAppController {
       this.activeModal.destroy();
       this.activeModal = null;
     }
+    this.activePopupId = null;
   }
 
-  private recordImpressionAfterPaint(popup: InAppPopup, context: RequestContext): void {
+  private recordImpressionAfterPaint(
+    popup: InAppPopup,
+    context: RequestContext,
+    options?: { armAutoDismiss?: boolean }
+  ): void {
     this.trackEvent(
       {
         trackingId: popup.trackingId,
@@ -548,7 +575,9 @@ export class OptikpiInAppController {
       },
       context
     );
-    this.scheduleAutoDismiss(popup, context);
+    if (options?.armAutoDismiss !== false) {
+      this.scheduleAutoDismiss(popup, context);
+    }
   }
 
   private scheduleImpressionAfterPaint(popup: InAppPopup, context: RequestContext): void {
@@ -769,6 +798,7 @@ export class OptikpiInAppController {
     }
 
     this.activeModal = handle;
+    this.activePopupId = popup.id;
     this.scheduleImpressionAfterPaint(popup, context);
   }
 

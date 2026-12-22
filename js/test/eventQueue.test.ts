@@ -2136,6 +2136,23 @@ describe('ShownStore cross-tab sync', () => {
     store.dispose();
   });
 
+  it('preserves a foreign release intent when claimShown loses', () => {
+    const backing = createMemoryStorage();
+    backing.setItem(ShownStore.STORAGE_KEY, JSON.stringify(['pop_rival']));
+
+    const claimant = new ShownStore(backing);
+    expect(claimant.claimShown('pop_rival')).toBe('lost');
+
+    backing.setItem(ShownStore.RELEASE_INTENTS_KEY, JSON.stringify(['pop_rival']));
+    backing.setItem(`${ShownStore.RELEASE_INTENTS_KEY}.pop_rival`, '1');
+
+    const consumer = new ShownStore(backing);
+    expect(consumer.has('pop_rival')).toBe(false);
+    expect(backing.getItem(ShownStore.STORAGE_KEY) ?? '').not.toContain('pop_rival');
+    claimant.dispose();
+    consumer.dispose();
+  });
+
   it('ignores manifest-only release intents after the per-id record was consumed', () => {
     const backing = createMemoryStorage();
     backing.setItem(ShownStore.STORAGE_KEY, JSON.stringify(['pop_ghost']));
