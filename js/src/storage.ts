@@ -1189,6 +1189,7 @@ export class EventQueue {
       this.foregroundDeliveryScheduledKeys.delete(retryKey);
       this.clearForegroundMemoryEvent(owner, event);
     }
+    this.removePersistedQueueCopies(owner, events);
     try {
       withSyncStorageLock(this.storage, () => {
         const tracked = this.readTracked();
@@ -1200,6 +1201,38 @@ export class EventQueue {
       });
     } catch {
       logDebug('could not persist tracked keys after memory-backed delivery');
+    }
+  }
+
+  /** Drops queue rows promoted while the same event was already in flight via memory orphans. */
+  private removePersistedQueueCopies(
+    owner: { workspaceId: string; playerId: string },
+    events: PopupEvent[]
+  ): void {
+    if (events.length === 0) return;
+    const dedupeKeys = new Set(events.map((event) => `${event.trackingId}:${event.type}`));
+    try {
+      withSyncStorageLock(this.storage, () => {
+        const queue = this.readQueue();
+        const removedIds: string[] = [];
+        const next = queue.filter((item) => {
+          if (item.workspaceId !== owner.workspaceId || item.playerId !== owner.playerId) {
+            return true;
+          }
+          const key = `${item.event.trackingId}:${item.event.type}`;
+          if (!dedupeKeys.has(key)) return true;
+          removedIds.push(item.id);
+          return false;
+        });
+        if (removedIds.length === 0) return;
+        this.writeQueue(next);
+        for (const id of removedIds) {
+          this.inflightIds.delete(id);
+          this.handedOffIds.delete(id);
+        }
+      });
+    } catch {
+      logDebug('could not remove persisted queue copies after memory-backed delivery');
     }
   }
 

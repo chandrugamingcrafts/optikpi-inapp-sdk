@@ -46,6 +46,8 @@ export class OptikpiInAppController {
   /** Retries a claim that lost the storage mutex before anyone stored the popup id. */
   private claimRetryTimer: ReturnType<typeof setTimeout> | null = null;
   private claimRetries = 0;
+  private bfcacheClaimRetryTimer: ReturnType<typeof setTimeout> | null = null;
+  private bfcacheClaimRetries = 0;
   private listenersAttached = false;
   private autoDismissTimer: ReturnType<typeof setTimeout> | null = null;
   private impressionFrameId: number | null = null;
@@ -165,7 +167,7 @@ export class OptikpiInAppController {
     this.bfcacheSuspendedImpression = null;
     this.bfcacheClaimPending = null;
     this.bfcacheFinalizeAfterClaim = null;
-    this.cancelClaimRetry();
+    this.cancelBfcacheClaimRetry();
     if (!this.activeModal) return;
     this.closeActiveModal();
   }
@@ -173,23 +175,31 @@ export class OptikpiInAppController {
   private resumeBfcacheClaimOnForeground(): void {
     if (this.bfcacheClaimPending === null && this.bfcacheFinalizeAfterClaim === null) return;
     this.retryBfcacheShownClaim();
-    if (this.bfcacheClaimPending !== null && this.claimRetryTimer === null) {
+    if (this.bfcacheClaimPending !== null && this.bfcacheClaimRetryTimer === null) {
       this.scheduleBfcacheClaimRetry();
     }
   }
 
   private scheduleBfcacheClaimRetry(): void {
     if (this.bfcacheClaimPending === null) return;
-    if (this.claimRetryTimer !== null) return;
-    if (this.claimRetries >= OptikpiInAppController.CLAIM_RETRY_LIMIT) {
+    if (this.bfcacheClaimRetryTimer !== null) return;
+    if (this.bfcacheClaimRetries >= OptikpiInAppController.CLAIM_RETRY_LIMIT) {
       logDebug('BFCache shown-claim retry left pending until the next foreground');
       return;
     }
-    this.claimRetryTimer = setTimeout(() => {
-      this.claimRetryTimer = null;
-      this.claimRetries += 1;
+    this.bfcacheClaimRetryTimer = setTimeout(() => {
+      this.bfcacheClaimRetryTimer = null;
+      this.bfcacheClaimRetries += 1;
       this.retryBfcacheShownClaim();
     }, OptikpiInAppController.CLAIM_RETRY_MS);
+  }
+
+  private cancelBfcacheClaimRetry(): void {
+    if (this.bfcacheClaimRetryTimer !== null) {
+      clearTimeout(this.bfcacheClaimRetryTimer);
+      this.bfcacheClaimRetryTimer = null;
+    }
+    this.bfcacheClaimRetries = 0;
   }
 
   private retryBfcacheShownClaim(): void {
@@ -227,7 +237,7 @@ export class OptikpiInAppController {
     }
 
     this.bfcacheClaimPending = null;
-    this.cancelClaimRetry();
+    this.cancelBfcacheClaimRetry();
     const finalize = this.bfcacheFinalizeAfterClaim;
     if (finalize) {
       this.bfcacheFinalizeAfterClaim = null;

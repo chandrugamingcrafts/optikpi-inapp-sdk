@@ -1045,6 +1045,53 @@ describe('EventQueue', () => {
     expect(scheduleFlushSpy).toHaveBeenCalledTimes(1);
   });
 
+  it('drops persisted duplicates when memory delivery is acknowledged', async () => {
+    let failQueue = true;
+    const data = new Map<string, string>();
+    const storage: StorageAdapter = {
+      getItem: (k) => data.get(k) ?? null,
+      setItem: (k, v) => {
+        if (failQueue && k === EventQueue.QUEUE_KEY) {
+          throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+        }
+        data.set(k, v);
+      },
+      removeItem: (k) => {
+        data.delete(k);
+      }
+    };
+    const queue = new EventQueue({ storage });
+    const click: PopupEvent = {
+      trackingId: 'trk_dup_ack',
+      type: 'click',
+      at: '2026-10-28T09:20:05.000Z',
+      buttonIndex: 0
+    };
+    expect(queue.enqueue(click, ctxPlayer1)).toBe(false);
+
+    let resolveSend!: (value: Response) => void;
+    const sendGate = new Promise<Response>((resolve) => {
+      resolveSend = resolve;
+    });
+    const fetchMock = vi.fn<typeof globalThis.fetch>().mockImplementation(() => sendGate);
+    const client = new PopupClient(fetchMock);
+
+    const flushPromise = queue.flush(client, ctxPlayer1);
+    await Promise.resolve();
+
+    failQueue = false;
+    await vi.advanceTimersByTimeAsync(50);
+    expect(data.get(EventQueue.QUEUE_KEY)).toBeTruthy();
+
+    resolveSend(new Response(null, { status: 204 }));
+    await flushPromise;
+
+    expect(queue.size).toBe(0);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await queue.flush(client, ctxPlayer1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it('does not restart the delivery debounce on every persistence retry', async () => {
     let failQueue = true;
     const data = new Map<string, string>();
