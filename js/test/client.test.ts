@@ -1641,6 +1641,86 @@ describe('PopupClient & fetch lifecycle', () => {
     vi.useRealTimers();
   });
 
+  it('retries BFCache shown reclaim when the mutex is busy at pageshow', async () => {
+    vi.useFakeTimers();
+    const backing = createMemoryStorage();
+    let lockBusy = false;
+    let lockHeldAt = 0;
+    const storage: StorageAdapter = {
+      getItem: (k) => {
+        if (k === 'optikpi_inapp.lock' && lockBusy) return `${lockHeldAt}-busy`;
+        return backing.getItem(k);
+      },
+      setItem: (k, v) => backing.setItem(k, v),
+      removeItem: (k) => backing.removeItem(k)
+    };
+    const paintFrames = createSyncDoubleRaf();
+    let popupGets = 0;
+    const fetchMock = vi.fn<typeof globalThis.fetch>().mockImplementation(async (url) => {
+      const urlStr = String(url);
+      if (urlStr.endsWith('/v1/inapp/popups')) {
+        popupGets += 1;
+        return new Response(
+          JSON.stringify({
+            popups: [
+              {
+                id: 'pop_bfcache_mutex',
+                trackingId: 'trk_bfcache_mutex',
+                createdAt: '2026-10-29T10:00:00Z',
+                content: {
+                  version: 1,
+                  layout: 'modal',
+                  size: 'md',
+                  title: 'BFCache mutex',
+                  buttons: [{ label: 'Close', style: 'primary', action: { type: 'dismiss' } }]
+                }
+              }
+            ],
+            nextCheckAfterSec: 60
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(null, { status: 204 });
+    });
+
+    const sdk = new OptikpiInAppController({
+      storage,
+      requestAnimationFrame: paintFrames.requestAnimationFrame,
+      cancelAnimationFrame: paintFrames.cancelAnimationFrame
+    });
+    await sdk.init({
+      apiKey: 'key',
+      playerToken: makeToken('p1', 'w1'),
+      baseUrl: 'https://dev.optikpi.com/apigw',
+      fetch: fetchMock
+    });
+
+    const pagehide = new Event('pagehide') as PageTransitionEvent;
+    Object.defineProperty(pagehide, 'persisted', { value: true, configurable: true });
+    window.dispatchEvent(pagehide);
+    expect(backing.getItem('optikpi_inapp.shown') ?? '').not.toContain('pop_bfcache_mutex');
+
+    lockBusy = true;
+    lockHeldAt = Date.now();
+    const pageshow = new Event('pageshow') as PageTransitionEvent;
+    Object.defineProperty(pageshow, 'persisted', { value: true, configurable: true });
+    window.dispatchEvent(pageshow);
+    expect(backing.getItem('optikpi_inapp.shown') ?? '').not.toContain('pop_bfcache_mutex');
+
+    lockBusy = false;
+    await vi.advanceTimersByTimeAsync(50);
+    expect(backing.getItem('optikpi_inapp.shown') ?? '').toContain('pop_bfcache_mutex');
+
+    const host = document.querySelector('[data-optikpi-inapp-host]')!;
+    host.shadowRoot!.querySelector<HTMLButtonElement>('[data-testid="optikpi-button-0"]')!.click();
+    expect(document.querySelector('[data-optikpi-inapp-host]')).toBeNull();
+    expect(popupGets).toBe(1);
+
+    sdk.logout();
+    vi.useRealTimers();
+  });
+
   it('releases shown when pagehide happens before the second paint frame', async () => {
     const storage = createMemoryStorage();
     const paintFrames = createSyncDoubleRaf();

@@ -1783,6 +1783,37 @@ describe('ShownStore cross-tab sync', () => {
     expect(backing.getItem(EventQueue.TRACKED_KEY) ?? '').toContain('trk_p1:click');
   });
 
+  it('retains deferred enqueue retries across unload prepare when the mutex stays busy', async () => {
+    const backing = createMemoryStorage();
+    let lockBusy = true;
+    const lockHeldAt = Date.now();
+    const storage: StorageAdapter = {
+      getItem: (k) => {
+        if (k === 'optikpi_inapp.lock' && lockBusy) return `${lockHeldAt}-busy`;
+        return backing.getItem(k);
+      },
+      setItem: (k, v) => backing.setItem(k, v),
+      removeItem: (k) => backing.removeItem(k)
+    };
+    const queue = new EventQueue({ storage });
+    const click: PopupEvent = {
+      trackingId: 'trk_still_busy',
+      type: 'click',
+      at: '2026-10-28T09:20:02.000Z',
+      buttonIndex: 0
+    };
+
+    expect(queue.enqueue(click, ctxPlayer1)).toBe(false);
+    queue.prepareForUnloadFlush();
+    expect(queue.size).toBe(0);
+    expect(backing.getItem(EventQueue.TRACKED_KEY) ?? '').not.toContain('trk_still_busy:click');
+
+    lockBusy = false;
+    queue.prepareForUnloadFlush();
+    expect(queue.size).toBe(1);
+    expect(backing.getItem(EventQueue.TRACKED_KEY) ?? '').toContain('trk_still_busy:click');
+  });
+
   it('persists deferred enqueues without a flush hint during prepareForUnloadFlush', async () => {
     const backing = createMemoryStorage();
     let lockBusy = true;

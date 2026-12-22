@@ -55,6 +55,8 @@ export class OptikpiInAppController {
   private impressionPending: { popup: InAppPopup; context: RequestContext } | null = null;
   /** Provisional popup frozen into BFCache before impression confirmation. */
   private bfcacheSuspendedImpression: { popup: InAppPopup; context: RequestContext } | null = null;
+  /** BFCache restore awaiting a busy shown-store mutex before reclaiming shown + impression. */
+  private bfcacheClaimPending: { popup: InAppPopup; context: RequestContext } | null = null;
 
   private static readonly CLAIM_RETRY_MS = 50;
   /** Covers the shared mutex TTL so a busy lock does not wait for the next fetch. */
@@ -129,11 +131,49 @@ export class OptikpiInAppController {
     );
     if (claim === 'lost') return;
     if (claim === 'contended') {
-      this.pendingPopup = { popup: suspended.popup, context: suspended.context };
-      this.scheduleClaimRetry();
+      this.bfcacheClaimPending = suspended;
+      this.scheduleBfcacheClaimRetry();
       return;
     }
     this.scheduleImpressionAfterPaint(suspended.popup, suspended.context);
+  }
+
+  private scheduleBfcacheClaimRetry(): void {
+    if (this.bfcacheClaimPending === null) return;
+    if (this.claimRetryTimer !== null) return;
+    if (this.claimRetries >= OptikpiInAppController.CLAIM_RETRY_LIMIT) {
+      logDebug('BFCache shown-claim retry left pending until the next foreground');
+      return;
+    }
+    this.claimRetryTimer = setTimeout(() => {
+      this.claimRetryTimer = null;
+      this.claimRetries += 1;
+      this.retryBfcacheShownClaim();
+    }, OptikpiInAppController.CLAIM_RETRY_MS);
+  }
+
+  private retryBfcacheShownClaim(): void {
+    const pending = this.bfcacheClaimPending;
+    if (!pending || !this.activeModal || this.doc.visibilityState !== 'visible') {
+      return;
+    }
+
+    const claim = this.shownStore.claimShown(
+      pending.popup.id,
+      pending.popup.expiresAt ?? null
+    );
+    if (claim === 'contended') {
+      this.scheduleBfcacheClaimRetry();
+      return;
+    }
+    if (claim !== 'won') {
+      this.bfcacheClaimPending = null;
+      return;
+    }
+
+    this.bfcacheClaimPending = null;
+    this.cancelClaimRetry();
+    this.scheduleImpressionAfterPaint(pending.popup, pending.context);
   }
 
   private attachLifecycleListeners(): void {
@@ -301,6 +341,7 @@ export class OptikpiInAppController {
 
   private closeActiveModal(options?: { fromUserInteraction?: boolean }): void {
     this.bfcacheSuspendedImpression = null;
+    this.bfcacheClaimPending = null;
     if (options?.fromUserInteraction) {
       this.confirmPendingImpressionIfNeeded();
     } else {

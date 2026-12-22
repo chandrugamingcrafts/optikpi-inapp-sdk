@@ -1189,9 +1189,17 @@ export class EventQueue {
       this.enqueueRetryTimer = null;
     }
     const pendingEntries = [...this.pendingEnqueueRetries.entries()];
-    this.pendingEnqueueRetries.clear();
-    for (const [, item] of pendingEntries) {
-      this.enqueue(item.event, item.owner, undefined, { onMutexBusy: 'keepaliveOrphan' });
+    for (const [retryKey, item] of pendingEntries) {
+      const enqueued = this.enqueue(item.event, item.owner, item.flushHint);
+      if (enqueued) {
+        this.pendingEnqueueRetries.delete(retryKey);
+        if (item.flushHint) {
+          this.scheduleFlushAfterEnqueue(item.flushHint);
+        }
+        continue;
+      }
+      // Keep the deferred entry for a later lifecycle retry; stage for keepalive when possible.
+      this.stageForegroundMemoryEvent(item.owner, item.event);
     }
     this.ensureEnqueueRetryTimer();
   }
