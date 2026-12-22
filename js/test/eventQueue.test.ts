@@ -2060,6 +2060,35 @@ describe('ShownStore cross-tab sync', () => {
     store.dispose();
   });
 
+  it('keeps release intents when rollback shown storage write fails', () => {
+    const backing = createMemoryStorage();
+    backing.setItem(ShownStore.STORAGE_KEY, JSON.stringify(['pop_keep']));
+    backing.setItem(ShownStore.RELEASE_INTENTS_KEY, JSON.stringify(['pop_keep']));
+    backing.setItem(`${ShownStore.RELEASE_INTENTS_KEY}.pop_keep`, '1');
+    let failShownWrite = true;
+    const storage: StorageAdapter = {
+      getItem: (k) => backing.getItem(k),
+      setItem: (k, v) => {
+        if (failShownWrite && k === ShownStore.STORAGE_KEY) {
+          throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+        }
+        backing.setItem(k, v);
+      },
+      removeItem: (k) => backing.removeItem(k),
+      listKeys: (prefix) => [...backing.listKeys!(prefix)]
+    };
+
+    const store = new ShownStore(storage);
+    expect(store.has('pop_keep')).toBe(true);
+    expect(backing.getItem(`${ShownStore.RELEASE_INTENTS_KEY}.pop_keep`)).toBe('1');
+
+    failShownWrite = false;
+    expect(store.has('pop_keep')).toBe(false);
+    expect(backing.getItem(ShownStore.STORAGE_KEY) ?? '').not.toContain('pop_keep');
+    expect(backing.getItem(`${ShownStore.RELEASE_INTENTS_KEY}.pop_keep`)).toBeNull();
+    store.dispose();
+  });
+
   it('ignores manifest-only release intents after the per-id record was consumed', () => {
     const backing = createMemoryStorage();
     backing.setItem(ShownStore.STORAGE_KEY, JSON.stringify(['pop_ghost']));

@@ -397,9 +397,16 @@ export class ShownStore {
   private readPruneMaybePersist(): Map<string, number> {
     const entries = this.readEntries();
     const pruned = this.pruneEntries(entries);
-    const released = this.consumeReleaseIntents(entries, true);
+    const { changed: released, consumedIds } = this.applyReleaseIntents(entries);
     if (pruned || released) {
-      this.writeEntries(entries);
+      if (!this.writeEntries(entries)) {
+        const fresh = this.readEntries();
+        this.pruneEntries(fresh);
+        return fresh;
+      }
+      if (consumedIds.length > 0) {
+        this.clearConsumedReleaseIntents(consumedIds);
+      }
     }
     return entries;
   }
@@ -472,16 +479,26 @@ export class ShownStore {
     writeJsonArray(this.storage, ShownStore.RELEASE_INTENTS_KEY, ids);
   }
 
+  /** Applies durable release intents in memory; returns ids removed from `entries`. */
+  private applyReleaseIntents(entries: Map<string, number>): {
+    changed: boolean;
+    consumedIds: string[];
+  } {
+    const intents = this.readReleaseIntentIds();
+    const consumedIds: string[] = [];
+    for (const id of intents) {
+      if (entries.delete(id)) {
+        consumedIds.push(id);
+      }
+    }
+    return { changed: consumedIds.length > 0, consumedIds };
+  }
+
   /** Applies durable release intents; optionally clears them from storage after consumption. */
   private consumeReleaseIntents(entries: Map<string, number>, persistIntentCleanup: boolean): boolean {
-    const intents = this.readReleaseIntentIds();
-    if (intents.length === 0) return false;
-    let changed = false;
-    for (const id of intents) {
-      if (entries.delete(id)) changed = true;
-    }
-    if (persistIntentCleanup) {
-      this.clearConsumedReleaseIntents(intents);
+    const { changed, consumedIds } = this.applyReleaseIntents(entries);
+    if (persistIntentCleanup && consumedIds.length > 0) {
+      this.clearConsumedReleaseIntents(consumedIds);
     }
     return changed;
   }

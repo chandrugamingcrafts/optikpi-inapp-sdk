@@ -355,7 +355,11 @@ export class OptikpiInAppController {
   logout(): void {
     this.popupFetchGeneration += 1;
     this.closeActiveModal();
-    this.cancelClaimRetry();
+    if (this.bfcacheFinalizeAfterClaim === null) {
+      this.cancelClaimRetry();
+    } else {
+      this.resumeBfcacheClaimOnForeground();
+    }
     this.pendingPopup = null;
     this.eventQueue.cancelScheduledFlush();
     this.eventQueue.abortInflightSend();
@@ -459,10 +463,11 @@ export class OptikpiInAppController {
         this.cancelClaimRetry();
       }
     } else {
-      this.bfcacheClaimPending = null;
-      this.bfcacheFinalizeAfterClaim = null;
-      this.cancelClaimRetry();
-      this.cancelPendingImpression();
+      if (this.bfcacheFinalizeAfterClaim === null) {
+        this.bfcacheClaimPending = null;
+        this.cancelClaimRetry();
+        this.cancelPendingImpression();
+      }
     }
     this.cancelAutoDismiss();
     if (this.activeModal) {
