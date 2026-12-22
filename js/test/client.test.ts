@@ -1830,7 +1830,7 @@ describe('PopupClient & fetch lifecycle', () => {
     sdk.logout();
   });
 
-  it('records impression before click when BFCache reclaim is still pending', async () => {
+  it('defers impression until reclaim wins when the user acts while BFCache claim is contended', async () => {
     vi.useFakeTimers();
     const backing = createMemoryStorage();
     let lockBusy = false;
@@ -1885,8 +1885,7 @@ describe('PopupClient & fetch lifecycle', () => {
       baseUrl: 'https://dev.optikpi.com/apigw',
       fetch: fetchMock
     });
-    paintFrames.flushFrames();
-    await vi.advanceTimersByTimeAsync(2100);
+    expect(backing.getItem(EventQueue.TRACKED_KEY) ?? '').not.toContain('trk_bfcache_click:impression');
 
     const pagehide = new Event('pagehide') as PageTransitionEvent;
     Object.defineProperty(pagehide, 'persisted', { value: true, configurable: true });
@@ -1898,10 +1897,21 @@ describe('PopupClient & fetch lifecycle', () => {
     Object.defineProperty(pageshow, 'persisted', { value: true, configurable: true });
     window.dispatchEvent(pageshow);
 
+    const ingestBodiesBeforeClick = ingestBodies.length;
+
     document
       .querySelector('[data-optikpi-inapp-host]')!
       .shadowRoot!.querySelector<HTMLButtonElement>('[data-testid="optikpi-button-0"]')!
       .click();
+    expect(document.querySelector('[data-optikpi-inapp-host]')).toBeNull();
+    expect(ingestBodies.length).toBe(ingestBodiesBeforeClick);
+    expect(backing.getItem(EventQueue.TRACKED_KEY) ?? '').not.toContain('trk_bfcache_click:impression');
+    expect(backing.getItem('optikpi_inapp.shown') ?? '').not.toContain('pop_bfcache_click');
+
+    lockBusy = false;
+    await vi.advanceTimersByTimeAsync(50);
+    paintFrames.flushFrames();
+    await vi.advanceTimersByTimeAsync(2100);
 
     const hasImpression = ingestBodies.some((body) => {
       const parsed = JSON.parse(body) as { events: { type: string; trackingId: string }[] };
@@ -1912,8 +1922,7 @@ describe('PopupClient & fetch lifecycle', () => {
     const tracked = backing.getItem(EventQueue.TRACKED_KEY) ?? '';
     expect(hasImpression).toBe(true);
     expect(tracked).toContain('trk_bfcache_click:impression');
-
-    lockBusy = false;
+    expect(backing.getItem('optikpi_inapp.shown') ?? '').toContain('pop_bfcache_click');
     sdk.logout();
     vi.useRealTimers();
   });

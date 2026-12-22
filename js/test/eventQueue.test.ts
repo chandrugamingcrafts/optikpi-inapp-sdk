@@ -2040,6 +2040,7 @@ describe('ShownStore cross-tab sync', () => {
     const backing = createMemoryStorage();
     backing.setItem(ShownStore.STORAGE_KEY, JSON.stringify(['pop_reopen']));
     backing.setItem(ShownStore.RELEASE_INTENTS_KEY, JSON.stringify(['pop_reopen']));
+    backing.setItem(`${ShownStore.RELEASE_INTENTS_KEY}.pop_reopen`, '1');
     let lockBusy = true;
     const lockHeldAt = Date.now();
     const storage: StorageAdapter = {
@@ -2056,6 +2057,18 @@ describe('ShownStore cross-tab sync', () => {
     expect(store.claimShown('pop_reopen')).toBe('won');
     expect(backing.getItem(ShownStore.STORAGE_KEY) ?? '').toContain('pop_reopen');
     expect(backing.getItem(ShownStore.RELEASE_INTENTS_KEY) ?? '').toBe('');
+    store.dispose();
+  });
+
+  it('ignores manifest-only release intents after the per-id record was consumed', () => {
+    const backing = createMemoryStorage();
+    backing.setItem(ShownStore.STORAGE_KEY, JSON.stringify(['pop_ghost']));
+    backing.setItem(ShownStore.RELEASE_INTENTS_KEY, JSON.stringify(['pop_ghost']));
+
+    const store = new ShownStore(backing);
+    expect(store.has('pop_ghost')).toBe(true);
+    expect(backing.getItem(ShownStore.STORAGE_KEY) ?? '').toContain('pop_ghost');
+    expect(store.claimShown('pop_ghost')).toBe('lost');
     store.dispose();
   });
 

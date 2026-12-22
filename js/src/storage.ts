@@ -123,15 +123,18 @@ function mutationLockIsExpired(value: string | null): boolean {
 
 /** Acquire only when the lock is missing/expired and still matches the observed snapshot (CAS). */
 function tryAcquireMutationLock(storage: StorageAdapter, token: string): boolean {
-  for (let attempt = 0; attempt < 8; attempt++) {
+  for (let attempt = 0; attempt < 16; attempt++) {
     const observed = storage.getItem(MUTATION_LOCK_KEY);
-    if (!mutationLockIsExpired(observed)) {
+    if (observed !== null && !mutationLockIsExpired(observed)) {
       return false;
     }
     if (storage.getItem(MUTATION_LOCK_KEY) !== observed) {
       continue;
     }
     storage.setItem(MUTATION_LOCK_KEY, token);
+    if (storage.getItem(MUTATION_LOCK_KEY) !== token) {
+      continue;
+    }
     if (storage.getItem(MUTATION_LOCK_KEY) !== token) {
       continue;
     }
@@ -436,10 +439,23 @@ export class ShownStore {
     return [];
   }
 
+  private releaseIntentRecordIsPresent(id: string): boolean {
+    try {
+      return this.storage.getItem(this.releaseIntentRecordKey(id)) !== null;
+    } catch {
+      return false;
+    }
+  }
+
   private readReleaseIntentIds(): string[] {
-    const merged = new Set<string>(this.readReleaseIntentManifestIds());
+    const merged = new Set<string>();
     for (const id of this.listReleaseIntentRecordIds()) {
       merged.add(id);
+    }
+    for (const id of this.readReleaseIntentManifestIds()) {
+      if (this.releaseIntentRecordIsPresent(id)) {
+        merged.add(id);
+      }
     }
     return [...merged];
   }
@@ -495,7 +511,13 @@ export class ShownStore {
   }
 
   private mergeReleaseIntentManifest(id: string): void {
+    if (!this.releaseIntentRecordIsPresent(id)) {
+      return;
+    }
     for (let attempt = 0; attempt < 16; attempt += 1) {
+      if (!this.releaseIntentRecordIsPresent(id)) {
+        return;
+      }
       const intents = new Set(this.readReleaseIntentManifestIds());
       if (intents.has(id)) return;
       intents.add(id);
@@ -985,13 +1007,24 @@ export class EventQueue {
               return false;
             }
 
+            assertHoldsMutationLock(this.storage);
             if (!this.readQueue().some((item) => item.id === record.id)) {
               continue;
             }
 
             this.clearForegroundMemoryEvent(owner, event);
             this.foregroundDeliveryScheduledKeys.delete(this.enqueueRetryKey(event, owner));
-            this.writeTracked([...tracked, dedupeKey]);
+            assertHoldsMutationLock(this.storage);
+            if (!this.writeTracked([...tracked, dedupeKey])) {
+              continue;
+            }
+            assertHoldsMutationLock(this.storage);
+            if (!this.readQueue().some((item) => item.id === record.id)) {
+              continue;
+            }
+            if (!this.readTracked().includes(dedupeKey)) {
+              continue;
+            }
             logDebug(`queued ${event.type} ${event.trackingId}`);
             return true;
           }
