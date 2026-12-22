@@ -541,19 +541,20 @@ export class ShownStore {
   }
 
   /** Records a release intent without the storage mutex (survives tab teardown). */
-  private recordReleaseIntentBestEffort(id: string): void {
+  private recordReleaseIntentBestEffort(id: string): boolean {
     try {
       this.storage.setItem(this.releaseIntentRecordKey(id), '1');
       this.mergeReleaseIntentManifest(id);
       this.pendingReleaseIntentUnpublished.delete(id);
+      return true;
     } catch {
       // Intent is advisory; in-memory retry remains as a fast path.
+      return false;
     }
   }
 
   private queueDeferredRelease(id: string): void {
-    this.recordReleaseIntentBestEffort(id);
-    if (!this.hasDurableReleaseIntent(id)) {
+    if (!this.recordReleaseIntentBestEffort(id)) {
       this.pendingReleaseIntentUnpublished.add(id);
     }
     this.pendingReleaseIds.add(id);
@@ -827,6 +828,9 @@ export class ShownStore {
   stageBfcacheEarnedImpression(payload: {
     workspaceId: string;
     playerId: string;
+    apiKey: string;
+    baseUrl: string;
+    playerToken: string;
     popup: {
       id: string;
       trackingId: string;
@@ -848,6 +852,9 @@ export class ShownStore {
   ): {
     workspaceId: string;
     playerId: string;
+    apiKey: string;
+    baseUrl: string;
+    playerToken: string;
     popup: {
       id: string;
       trackingId: string;
@@ -860,6 +867,13 @@ export class ShownStore {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
     const record = raw as Record<string, unknown>;
     if (record.workspaceId !== workspaceId || record.playerId !== playerId) return null;
+    if (
+      typeof record.apiKey !== 'string' ||
+      typeof record.baseUrl !== 'string' ||
+      typeof record.playerToken !== 'string'
+    ) {
+      return null;
+    }
     const popup = record.popup;
     if (typeof popup !== 'object' || popup === null || Array.isArray(popup)) return null;
     const p = popup as Record<string, unknown>;
@@ -869,6 +883,9 @@ export class ShownStore {
     return {
       workspaceId,
       playerId,
+      apiKey: record.apiKey,
+      baseUrl: record.baseUrl,
+      playerToken: record.playerToken,
       popup: {
         id: p.id,
         trackingId: p.trackingId,
@@ -879,8 +896,29 @@ export class ShownStore {
     };
   }
 
-  clearStagedBfcacheEarnedImpression(): void {
+  clearStagedBfcacheEarnedImpression(scope?: {
+    workspaceId: string;
+    playerId: string;
+    popupId?: string;
+  }): void {
     try {
+      if (scope) {
+        const raw = readJsonObject<Record<string, unknown>>(
+          this.storage,
+          ShownStore.BFCACHE_EARNED_IMPRESSION_KEY
+        );
+        if (!raw) return;
+        if (raw.workspaceId !== scope.workspaceId || raw.playerId !== scope.playerId) return;
+        const popup = raw.popup;
+        if (
+          scope.popupId &&
+          (typeof popup !== 'object' ||
+            popup === null ||
+            (popup as Record<string, unknown>).id !== scope.popupId)
+        ) {
+          return;
+        }
+      }
       this.storage.removeItem(ShownStore.BFCACHE_EARNED_IMPRESSION_KEY);
     } catch {
       // Best-effort.

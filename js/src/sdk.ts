@@ -110,6 +110,7 @@ export class OptikpiInAppController {
 
   private readonly handlePageHide = (event: Event): void => {
     if (this.pageTransitionPersisted(event)) {
+      this.stageEarnedBfcacheFinalizeForNavigation();
       this.suspendProvisionalImpressionForBfcache();
       return;
     }
@@ -170,13 +171,17 @@ export class OptikpiInAppController {
     this.scheduleImpressionAfterPaint(suspended.popup, suspended.context);
   }
 
-  private abandonBfcacheClaimState(): void {
-    this.bfcacheSuspendedImpression = null;
-    this.bfcacheClaimPending = null;
-    this.bfcacheFinalizeAfterClaim = null;
-    this.bfcacheRestoredPopupId = null;
-    this.shownStore.clearStagedBfcacheEarnedImpression();
-    this.cancelBfcacheClaimRetry();
+  private clearBfcacheFinalizeState(
+    finalize: { popup: InAppPopup; context: RequestContext }
+  ): void {
+    this.shownStore.clearStagedBfcacheEarnedImpression({
+      workspaceId: finalize.context.workspaceId,
+      playerId: finalize.context.playerId,
+      popupId: finalize.popup.id
+    });
+    if (this.bfcacheFinalizeAfterClaim?.popup.id === finalize.popup.id) {
+      this.bfcacheFinalizeAfterClaim = null;
+    }
   }
 
   private popupFromStagedSnapshot(snapshot: {
@@ -200,10 +205,13 @@ export class OptikpiInAppController {
 
   private stageEarnedBfcacheFinalizeForNavigation(): void {
     const finalize = this.bfcacheFinalizeAfterClaim;
-    if (!finalize || !this.context) return;
+    if (!finalize) return;
     this.shownStore.stageBfcacheEarnedImpression({
-      workspaceId: this.context.workspaceId,
-      playerId: this.context.playerId,
+      workspaceId: finalize.context.workspaceId,
+      playerId: finalize.context.playerId,
+      apiKey: finalize.context.apiKey,
+      baseUrl: finalize.context.baseUrl,
+      playerToken: finalize.context.playerToken,
       popup: {
         id: finalize.popup.id,
         trackingId: finalize.popup.trackingId,
@@ -229,13 +237,17 @@ export class OptikpiInAppController {
       content: staged.popup.content as InAppPopup['content']
     });
     const context: RequestContext = {
-      apiKey: this.context.apiKey,
-      playerToken: this.context.playerToken,
-      baseUrl: this.context.baseUrl,
-      workspaceId: this.context.workspaceId,
-      playerId: this.context.playerId
+      apiKey: staged.apiKey,
+      playerToken: staged.playerToken,
+      baseUrl: staged.baseUrl,
+      workspaceId: staged.workspaceId,
+      playerId: staged.playerId
     };
-    this.shownStore.clearStagedBfcacheEarnedImpression();
+    this.shownStore.clearStagedBfcacheEarnedImpression({
+      workspaceId: staged.workspaceId,
+      playerId: staged.playerId,
+      popupId: popup.id
+    });
     this.bfcacheFinalizeAfterClaim = { popup, context };
     this.bfcacheClaimPending = { popup, context };
     this.bfcacheRestoredPopupId = popup.id;
@@ -244,27 +256,82 @@ export class OptikpiInAppController {
 
   /** Drops a BFCache-restored modal that can no longer reclaim its once-only shown id. */
   private abandonBfcacheRestoredModal(): void {
-    const bfcachePopupId =
+    const reclaimPopupId =
       this.bfcacheClaimPending?.popup.id ??
       this.bfcacheSuspendedImpression?.popup.id ??
-      this.bfcacheFinalizeAfterClaim?.popup.id ??
       this.bfcacheRestoredPopupId;
-    this.abandonBfcacheClaimState();
-    if (bfcachePopupId && this.activePopupId === bfcachePopupId && this.activeModal) {
+    if (this.bfcacheClaimPending?.popup.id === reclaimPopupId) {
+      this.bfcacheClaimPending = null;
+    }
+    if (this.bfcacheSuspendedImpression?.popup.id === reclaimPopupId) {
+      this.bfcacheSuspendedImpression = null;
+    }
+    if (this.bfcacheRestoredPopupId === reclaimPopupId) {
+      this.bfcacheRestoredPopupId = null;
+    }
+    const finalize = this.bfcacheFinalizeAfterClaim;
+    if (finalize && reclaimPopupId && finalize.popup.id === reclaimPopupId) {
+      this.clearBfcacheFinalizeState(finalize);
+    }
+    if (this.bfcacheClaimPending === null && this.bfcacheFinalizeAfterClaim === null) {
+      this.cancelBfcacheClaimRetry();
+    } else if (this.bfcacheClaimRetryTimer === null) {
+      this.scheduleBfcacheClaimRetry();
+    }
+    if (reclaimPopupId && this.activePopupId === reclaimPopupId && this.activeModal) {
       this.closeActiveModal();
     }
   }
 
   private resumeBfcacheClaimOnForeground(): void {
     if (this.bfcacheClaimPending === null && this.bfcacheFinalizeAfterClaim === null) return;
-    this.retryBfcacheShownClaim();
-    if (this.bfcacheClaimPending !== null && this.bfcacheClaimRetryTimer === null) {
+    this.runBfcacheClaimRetries();
+    if (
+      (this.bfcacheClaimPending !== null || this.bfcacheFinalizeAfterClaim !== null) &&
+      this.bfcacheClaimRetryTimer === null
+    ) {
       this.scheduleBfcacheClaimRetry();
     }
   }
 
+  private runBfcacheClaimRetries(): void {
+    this.retryEarnedBfcacheFinalizeClaim();
+    this.retryBfcacheShownClaim();
+  }
+
+  private retryEarnedBfcacheFinalizeClaim(): void {
+    const finalize = this.bfcacheFinalizeAfterClaim;
+    if (!finalize) return;
+    if (this.doc.visibilityState !== 'visible') return;
+
+    const claimExpiresAt = this.popupExpired(finalize.popup)
+      ? null
+      : finalize.popup.expiresAt ?? null;
+    const claim = this.shownStore.claimShown(finalize.popup.id, claimExpiresAt);
+    if (claim === 'contended') {
+      this.scheduleBfcacheClaimRetry();
+      return;
+    }
+    if (claim === 'lost') {
+      this.clearBfcacheFinalizeState(finalize);
+      return;
+    }
+    if (claim !== 'won') {
+      this.clearBfcacheFinalizeState(finalize);
+      return;
+    }
+
+    this.clearBfcacheFinalizeState(finalize);
+    if (this.bfcacheClaimPending?.popup.id === finalize.popup.id) {
+      this.bfcacheClaimPending = null;
+    }
+    this.recordImpressionAfterPaint(finalize.popup, finalize.context, {
+      armAutoDismiss: false
+    });
+  }
+
   private scheduleBfcacheClaimRetry(): void {
-    if (this.bfcacheClaimPending === null) return;
+    if (this.bfcacheClaimPending === null && this.bfcacheFinalizeAfterClaim === null) return;
     if (this.bfcacheClaimRetryTimer !== null) return;
     if (this.bfcacheClaimRetries >= OptikpiInAppController.CLAIM_RETRY_LIMIT) {
       logDebug('BFCache shown-claim retry left pending until the next foreground');
@@ -273,7 +340,7 @@ export class OptikpiInAppController {
     this.bfcacheClaimRetryTimer = setTimeout(() => {
       this.bfcacheClaimRetryTimer = null;
       this.bfcacheClaimRetries += 1;
-      this.retryBfcacheShownClaim();
+      this.runBfcacheClaimRetries();
     }, OptikpiInAppController.CLAIM_RETRY_MS);
   }
 
@@ -288,20 +355,26 @@ export class OptikpiInAppController {
   private retryBfcacheShownClaim(): void {
     const pending = this.bfcacheClaimPending;
     if (!pending) return;
-    if (!this.activeModal && this.bfcacheFinalizeAfterClaim === null) {
-      this.bfcacheClaimPending = null;
+    if (!this.activeModal) {
+      if (this.bfcacheFinalizeAfterClaim?.popup.id !== pending.popup.id) {
+        this.bfcacheClaimPending = null;
+      }
       return;
     }
     if (this.doc.visibilityState !== 'visible') {
       return;
     }
 
-    if (this.popupExpired(pending.popup) && this.bfcacheFinalizeAfterClaim === null) {
+    const earnedFinalize =
+      this.bfcacheFinalizeAfterClaim?.popup.id === pending.popup.id
+        ? this.bfcacheFinalizeAfterClaim
+        : null;
+
+    if (this.popupExpired(pending.popup) && earnedFinalize === null) {
       this.abandonBfcacheRestoredModal();
       return;
     }
 
-    const earnedFinalize = this.bfcacheFinalizeAfterClaim;
     const claimExpiresAt =
       earnedFinalize && this.popupExpired(pending.popup) ? null : pending.popup.expiresAt ?? null;
     const claim = this.shownStore.claimShown(pending.popup.id, claimExpiresAt);
@@ -315,16 +388,16 @@ export class OptikpiInAppController {
     }
     if (claim !== 'won') {
       this.bfcacheClaimPending = null;
-      this.bfcacheFinalizeAfterClaim = null;
       return;
     }
 
     this.bfcacheClaimPending = null;
-    this.cancelBfcacheClaimRetry();
+    if (this.bfcacheFinalizeAfterClaim === null) {
+      this.cancelBfcacheClaimRetry();
+    }
     const finalize = earnedFinalize;
     if (finalize) {
-      this.bfcacheFinalizeAfterClaim = null;
-      this.shownStore.clearStagedBfcacheEarnedImpression();
+      this.clearBfcacheFinalizeState(finalize);
       this.recordImpressionAfterPaint(finalize.popup, finalize.context, {
         armAutoDismiss: false
       });
@@ -516,8 +589,8 @@ export class OptikpiInAppController {
       }
       return;
     }
-    if (this.bfcacheClaimPending !== null) {
-      this.retryBfcacheShownClaim();
+    if (this.bfcacheClaimPending !== null || this.bfcacheFinalizeAfterClaim !== null) {
+      this.runBfcacheClaimRetries();
     }
     const source = this.bfcacheClaimPending ?? this.bfcacheSuspendedImpression;
     if (!source || this.impressionPending) return;
