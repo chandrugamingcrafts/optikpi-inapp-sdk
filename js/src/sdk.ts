@@ -231,15 +231,15 @@ export class OptikpiInAppController {
       return;
     }
 
-    if (this.popupExpired(pending.popup)) {
+    if (this.popupExpired(pending.popup) && this.bfcacheFinalizeAfterClaim === null) {
       this.abandonBfcacheRestoredModal();
       return;
     }
 
-    const claim = this.shownStore.claimShown(
-      pending.popup.id,
-      pending.popup.expiresAt ?? null
-    );
+    const earnedFinalize = this.bfcacheFinalizeAfterClaim;
+    const claimExpiresAt =
+      earnedFinalize && this.popupExpired(pending.popup) ? null : pending.popup.expiresAt ?? null;
+    const claim = this.shownStore.claimShown(pending.popup.id, claimExpiresAt);
     if (claim === 'contended') {
       this.scheduleBfcacheClaimRetry();
       return;
@@ -256,14 +256,12 @@ export class OptikpiInAppController {
 
     this.bfcacheClaimPending = null;
     this.cancelBfcacheClaimRetry();
-    const finalize = this.bfcacheFinalizeAfterClaim;
+    const finalize = earnedFinalize;
     if (finalize) {
       this.bfcacheFinalizeAfterClaim = null;
-      if (!this.popupExpired(finalize.popup)) {
-        this.recordImpressionAfterPaint(finalize.popup, finalize.context, {
-          armAutoDismiss: false
-        });
-      }
+      this.recordImpressionAfterPaint(finalize.popup, finalize.context, {
+        armAutoDismiss: false
+      });
       return;
     }
     if (this.activeModal) {

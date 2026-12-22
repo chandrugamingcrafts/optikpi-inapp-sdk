@@ -56,6 +56,21 @@ describe('Modal renderer (Shadow DOM)', () => {
     handle.destroy();
   });
 
+  it('constrains legacy stacked media band height on short viewports', () => {
+    const resolved = resolveWebPopup(parsePopupContent(sampleLegacyStackedModal)!);
+    const handle = renderModalPopup(resolved, {
+      onButtonClick: vi.fn(),
+      onImageTap: vi.fn(),
+      onDismiss: vi.fn()
+    });
+    const sheet = handle.shadowRoot.querySelector('style')?.textContent ?? '';
+    expect(sheet).toContain('.optikpi-modal--legacy-stacked');
+    expect(sheet).toContain('overflow-y: auto');
+    expect(sheet).toContain('calc(100vh - 32px - 140px)');
+    expect(sheet).toContain('flex-shrink: 1');
+    handle.destroy();
+  });
+
   it('renders Sample 1 with muted/loop/playsInline video and falls back to img on video error', () => {
     const content = parsePopupContent(sampleModalVideo)!;
     const resolved = resolveWebPopup(content);

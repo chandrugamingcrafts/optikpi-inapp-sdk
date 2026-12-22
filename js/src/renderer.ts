@@ -316,6 +316,10 @@ const SHADOW_STYLES = `
 }
 .optikpi-modal--legacy-stacked {
   color: inherit;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 .optikpi-modal--cover-media {
   min-height: 0;
@@ -324,7 +328,8 @@ const SHADOW_STYLES = `
 .optikpi-legacy-band {
   position: relative;
   width: 100%;
-  flex-shrink: 0;
+  flex-shrink: 1;
+  min-height: 0;
   overflow: hidden;
 }
 .optikpi-legacy-band::before {
@@ -333,13 +338,13 @@ const SHADOW_STYLES = `
   padding-top: 56.25%;
 }
 .optikpi-modal--legacy-stacked[data-size='lg'] .optikpi-legacy-band {
-  max-height: 405px;
+  max-height: min(405px, max(112px, calc(100vh - 32px - 140px)));
 }
 .optikpi-modal--legacy-stacked[data-size='md'] .optikpi-legacy-band {
-  max-height: 315px;
+  max-height: min(315px, max(112px, calc(100vh - 32px - 140px)));
 }
 .optikpi-modal--legacy-stacked[data-size='sm'] .optikpi-legacy-band {
-  max-height: 225px;
+  max-height: min(225px, max(96px, calc(100vh - 32px - 140px)));
 }
 .optikpi-media-stack {
   position: absolute;
