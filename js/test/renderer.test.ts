@@ -56,6 +56,34 @@ describe('Modal renderer (Shadow DOM)', () => {
     handle.destroy();
   });
 
+  it('keeps modal minimum height for text-only legacy-stacked cards', () => {
+    const content = parsePopupContent({
+      version: 1,
+      layout: 'modal',
+      size: 'md',
+      title: 'Short title',
+      body: 'No media band',
+      theme: {
+        background: '#FFFFFF',
+        text: '#101828',
+        primary: '#7F56D9',
+        overlayOpacity: 0.5,
+        radius: 16
+      }
+    })!;
+    const resolved = resolveWebPopup(content);
+    expect(resolved.legacyStacked).toBe(true);
+    const handle = renderModalPopup(resolved, {
+      onButtonClick: vi.fn(),
+      onImageTap: vi.fn(),
+      onDismiss: vi.fn()
+    });
+    const modal = handle.shadowRoot.querySelector('[data-testid="optikpi-legacy-modal"]');
+    expect(modal?.classList.contains('optikpi-modal--legacy-stacked-band')).toBe(false);
+    expect(modal?.style.getPropertyValue('--optikpi-modal-target-min')).toBe('390px');
+    handle.destroy();
+  });
+
   it('constrains legacy stacked media band height on short viewports', () => {
     const resolved = resolveWebPopup(parsePopupContent(sampleLegacyStackedModal)!);
     const handle = renderModalPopup(resolved, {
@@ -64,7 +92,7 @@ describe('Modal renderer (Shadow DOM)', () => {
       onDismiss: vi.fn()
     });
     const sheet = handle.shadowRoot.querySelector('style')?.textContent ?? '';
-    expect(sheet).toContain('.optikpi-modal--legacy-stacked');
+    expect(sheet).toContain('.optikpi-modal--legacy-stacked-band');
     expect(sheet).toContain('overflow-y: auto');
     expect(sheet).toContain('calc(100vh - 32px - 140px)');
     expect(sheet).toContain('flex-shrink: 1');

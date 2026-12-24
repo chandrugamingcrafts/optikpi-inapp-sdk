@@ -1631,6 +1631,52 @@ describe('ShownStore cross-tab sync', () => {
     vi.useRealTimers();
   });
 
+  it('clears rollback intents with no shown row so a new claim survives has()', async () => {
+    vi.useFakeTimers();
+    const data = new Map<string, string>();
+    let failShownWrite = false;
+    let lockBusy = false;
+    const lockHeldAt = Date.now();
+    const storage: StorageAdapter = {
+      getItem: (k) => {
+        if (k === 'optikpi_inapp.lock' && lockBusy) return `${lockHeldAt}-busy`;
+        return data.get(k) ?? null;
+      },
+      setItem: (k, v) => {
+        if (failShownWrite && k === ShownStore.STORAGE_KEY) {
+          throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+        }
+        data.set(k, v);
+      },
+      removeItem: (k) => {
+        data.delete(k);
+      }
+    };
+
+    const storeA = new ShownStore(storage);
+    failShownWrite = true;
+    expect(storeA.claimShown('pop_orphan_intent')).toBe('won');
+    failShownWrite = false;
+
+    lockBusy = true;
+    storeA.releaseShown('pop_orphan_intent');
+    expect(data.get(`${ShownStore.RELEASE_INTENTS_KEY}.pop_orphan_intent`)).toBe('1');
+    expect(data.has(ShownStore.STORAGE_KEY)).toBe(false);
+
+    lockBusy = false;
+    const storeB = new ShownStore(storage);
+    expect(storeB.claimShown('pop_orphan_intent')).toBe('won');
+    expect(data.get(ShownStore.STORAGE_KEY) ?? '').toContain('pop_orphan_intent');
+
+    const storeC = new ShownStore(storage);
+    expect(storeC.has('pop_orphan_intent')).toBe(true);
+    expect(storeC.claimShown('pop_orphan_intent')).toBe('lost');
+    storeA.dispose();
+    storeB.dispose();
+    storeC.dispose();
+    vi.useRealTimers();
+  });
+
   it('keeps a session claim when persisting the shown id fails', () => {
     const data = new Map<string, string>();
     const storage: StorageAdapter = {
@@ -2278,6 +2324,50 @@ describe('ShownStore cross-tab sync', () => {
     storeA.dispose();
     storeB.dispose();
     vi.useRealTimers();
+  });
+
+  it('keeps separate staged BFCache finalizations for different players', () => {
+    const backing = createMemoryStorage();
+    const store = new ShownStore(backing);
+    store.stageBfcacheEarnedImpression({
+      workspaceId: 'w1',
+      playerId: 'player_a',
+      apiKey: 'key',
+      baseUrl: 'https://dev.optikpi.com/apigw',
+      playerToken: 'token_a',
+      earnedImpressionAt: '2026-10-29T10:00:00.000Z',
+      popup: {
+        id: 'pop_a',
+        trackingId: 'trk_a',
+        createdAt: '2026-10-29T10:00:00Z',
+        content: { version: 1, layout: 'modal', size: 'md', title: 'A' }
+      }
+    });
+    store.stageBfcacheEarnedImpression({
+      workspaceId: 'w1',
+      playerId: 'player_b',
+      apiKey: 'key',
+      baseUrl: 'https://dev.optikpi.com/apigw',
+      playerToken: 'token_b',
+      earnedImpressionAt: '2026-10-29T10:01:00.000Z',
+      popup: {
+        id: 'pop_b',
+        trackingId: 'trk_b',
+        createdAt: '2026-10-29T10:00:00Z',
+        content: { version: 1, layout: 'modal', size: 'md', title: 'B' }
+      }
+    });
+
+    expect(store.readStagedBfcacheEarnedImpression('w1', 'player_a')?.popup.id).toBe('pop_a');
+    expect(store.readStagedBfcacheEarnedImpression('w1', 'player_b')?.popup.id).toBe('pop_b');
+    store.clearStagedBfcacheEarnedImpression({
+      workspaceId: 'w1',
+      playerId: 'player_b',
+      popupId: 'pop_b'
+    });
+    expect(store.readStagedBfcacheEarnedImpression('w1', 'player_a')?.popup.id).toBe('pop_a');
+    expect(store.readStagedBfcacheEarnedImpression('w1', 'player_b')).toBeNull();
+    store.dispose();
   });
 
   it('retries releaseShown when the release intent could not be published', async () => {

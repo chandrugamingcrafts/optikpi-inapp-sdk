@@ -62,7 +62,11 @@ export class OptikpiInAppController {
   /** BFCache restore awaiting a busy shown-store mutex before reclaiming shown + impression. */
   private bfcacheClaimPending: { popup: InAppPopup; context: RequestContext } | null = null;
   /** User interaction on a contended BFCache reclaim — finalize impression after claim wins. */
-  private bfcacheFinalizeAfterClaim: { popup: InAppPopup; context: RequestContext } | null = null;
+  private bfcacheFinalizeAfterClaim: {
+    popup: InAppPopup;
+    context: RequestContext;
+    earnedImpressionAt: string;
+  } | null = null;
   /** Popup id frozen with the BFCache entry; used to avoid tearing down a later modal. */
   private bfcacheRestoredPopupId: string | null = null;
 
@@ -212,6 +216,7 @@ export class OptikpiInAppController {
       apiKey: finalize.context.apiKey,
       baseUrl: finalize.context.baseUrl,
       playerToken: finalize.context.playerToken,
+      earnedImpressionAt: finalize.earnedImpressionAt,
       popup: {
         id: finalize.popup.id,
         trackingId: finalize.popup.trackingId,
@@ -248,7 +253,11 @@ export class OptikpiInAppController {
       playerId: staged.playerId,
       popupId: popup.id
     });
-    this.bfcacheFinalizeAfterClaim = { popup, context };
+    this.bfcacheFinalizeAfterClaim = {
+      popup,
+      context,
+      earnedImpressionAt: staged.earnedImpressionAt
+    };
     this.bfcacheClaimPending = { popup, context };
     this.bfcacheRestoredPopupId = popup.id;
     this.resumeBfcacheClaimOnForeground();
@@ -326,7 +335,8 @@ export class OptikpiInAppController {
       this.bfcacheClaimPending = null;
     }
     this.recordImpressionAfterPaint(finalize.popup, finalize.context, {
-      armAutoDismiss: false
+      armAutoDismiss: false,
+      at: finalize.earnedImpressionAt
     });
   }
 
@@ -399,7 +409,8 @@ export class OptikpiInAppController {
     if (finalize) {
       this.clearBfcacheFinalizeState(finalize);
       this.recordImpressionAfterPaint(finalize.popup, finalize.context, {
-        armAutoDismiss: false
+        armAutoDismiss: false,
+        at: finalize.earnedImpressionAt
       });
       return;
     }
@@ -610,7 +621,8 @@ export class OptikpiInAppController {
     if (claim === 'contended') {
       this.bfcacheFinalizeAfterClaim = {
         popup: source.popup,
-        context: source.context
+        context: source.context,
+        earnedImpressionAt: new Date(this.now()).toISOString()
       };
       this.bfcacheClaimPending = source;
       this.scheduleBfcacheClaimRetry();
@@ -704,13 +716,13 @@ export class OptikpiInAppController {
   private recordImpressionAfterPaint(
     popup: InAppPopup,
     context: RequestContext,
-    options?: { armAutoDismiss?: boolean }
+    options?: { armAutoDismiss?: boolean; at?: string }
   ): void {
     this.trackEvent(
       {
         trackingId: popup.trackingId,
         type: 'impression',
-        at: new Date(this.now()).toISOString()
+        at: options?.at ?? new Date(this.now()).toISOString()
       },
       context
     );

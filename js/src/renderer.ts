@@ -316,6 +316,8 @@ const SHADOW_STYLES = `
 }
 .optikpi-modal--legacy-stacked {
   color: inherit;
+}
+.optikpi-modal--legacy-stacked-band {
   min-height: 0;
   overflow-x: hidden;
   overflow-y: auto;
@@ -337,13 +339,13 @@ const SHADOW_STYLES = `
   display: block;
   padding-top: 56.25%;
 }
-.optikpi-modal--legacy-stacked[data-size='lg'] .optikpi-legacy-band {
+.optikpi-modal--legacy-stacked-band[data-size='lg'] .optikpi-legacy-band {
   max-height: min(405px, max(112px, calc(100vh - 32px - 140px)));
 }
-.optikpi-modal--legacy-stacked[data-size='md'] .optikpi-legacy-band {
+.optikpi-modal--legacy-stacked-band[data-size='md'] .optikpi-legacy-band {
   max-height: min(315px, max(112px, calc(100vh - 32px - 140px)));
 }
-.optikpi-modal--legacy-stacked[data-size='sm'] .optikpi-legacy-band {
+.optikpi-modal--legacy-stacked-band[data-size='sm'] .optikpi-legacy-band {
   max-height: min(225px, max(96px, calc(100vh - 32px - 140px)));
 }
 .optikpi-media-stack {
@@ -666,8 +668,12 @@ export function renderModalPopup(
   );
   modal.setAttribute('data-size', popup.size);
   modal.setAttribute('data-content-level', String(popup.contentLevel));
+  const hasBandMedia = Boolean(popup.video?.url || popup.image?.url);
   if (popup.legacyStacked) {
     modal.classList.add('optikpi-modal--legacy-stacked');
+    if (hasBandMedia) {
+      modal.classList.add('optikpi-modal--legacy-stacked-band');
+    }
   } else if (popup.showMedia) {
     modal.classList.add('optikpi-modal--cover-media');
     modal.style.aspectRatio = `${MODAL_WIDTH_PX[popup.size]} / ${MODAL_MIN_HEIGHT_PX[popup.size]}`;
@@ -737,8 +743,6 @@ export function renderModalPopup(
     if (!popup.imageTapAction) return;
     attachTappableMedia(el, mediaLabel, popup.imageTapAction, callbacks.onImageTap);
   };
-
-  const hasBandMedia = Boolean(popup.video?.url || popup.image?.url);
 
   if (popup.legacyStacked && hasBandMedia) {
     const band = doc.createElement('div');

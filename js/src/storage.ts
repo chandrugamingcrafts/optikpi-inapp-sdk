@@ -341,8 +341,11 @@ export class ShownStore {
   static readonly STORAGE_KEY = 'optikpi_inapp.shown';
   /** Popup ids queued for removal when a synchronous release could not persist (e.g. mutex busy on unload). */
   static readonly RELEASE_INTENTS_KEY = 'optikpi_inapp.shown.release_intents';
-  /** Earned BFCache impression awaiting a contended shown claim (survives non-persisted navigation). */
+  /** Per-entry earned BFCache impression payloads (`<key>.<stageId>`). */
   static readonly BFCACHE_EARNED_IMPRESSION_KEY = 'optikpi_inapp.bfcache_earned_impression';
+  /** Manifest of staged BFCache earned-impression stage ids. */
+  static readonly BFCACHE_EARNED_IMPRESSIONS_MANIFEST_KEY =
+    'optikpi_inapp.bfcache_earned_impressions';
   /** How long past popup expiry an id is kept (device clock may run ahead). */
   static readonly EXPIRY_GRACE_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -510,9 +513,8 @@ export class ShownStore {
     const intents = this.readReleaseIntentIds();
     const consumedIds: string[] = [];
     for (const id of intents) {
-      if (entries.delete(id)) {
-        consumedIds.push(id);
-      }
+      entries.delete(id);
+      consumedIds.push(id);
     }
     return { changed: consumedIds.length > 0, consumedIds };
   }
@@ -825,12 +827,55 @@ export class ShownStore {
     return 'abort';
   }
 
+  private bfcacheEarnedStageId(workspaceId: string, playerId: string, popupId: string): string {
+    return encodeURIComponent(`${workspaceId}|${playerId}|${popupId}`);
+  }
+
+  private decodeBfcacheEarnedStageId(
+    stageId: string
+  ): { workspaceId: string; playerId: string; popupId: string } | null {
+    const decoded = decodeURIComponent(stageId);
+    const parts = decoded.split('|');
+    if (parts.length !== 3) return null;
+    return { workspaceId: parts[0]!, playerId: parts[1]!, popupId: parts[2]! };
+  }
+
+  private bfcacheEarnedRecordKey(stageId: string): string {
+    return `${ShownStore.BFCACHE_EARNED_IMPRESSION_KEY}.${stageId}`;
+  }
+
+  private readBfcacheEarnedManifestIds(): string[] {
+    return readJsonArray<unknown>(this.storage, ShownStore.BFCACHE_EARNED_IMPRESSIONS_MANIFEST_KEY).filter(
+      (id): id is string => typeof id === 'string' && id.length > 0
+    );
+  }
+
+  private writeBfcacheEarnedManifestIds(ids: string[]): void {
+    if (ids.length === 0) {
+      try {
+        this.storage.removeItem(ShownStore.BFCACHE_EARNED_IMPRESSIONS_MANIFEST_KEY);
+      } catch {
+        // Best-effort.
+      }
+      return;
+    }
+    writeJsonArray(this.storage, ShownStore.BFCACHE_EARNED_IMPRESSIONS_MANIFEST_KEY, ids);
+  }
+
+  private mergeBfcacheEarnedManifest(stageId: string): void {
+    const ids = new Set(this.readBfcacheEarnedManifestIds());
+    if (ids.has(stageId)) return;
+    ids.add(stageId);
+    this.writeBfcacheEarnedManifestIds([...ids]);
+  }
+
   stageBfcacheEarnedImpression(payload: {
     workspaceId: string;
     playerId: string;
     apiKey: string;
     baseUrl: string;
     playerToken: string;
+    earnedImpressionAt: string;
     popup: {
       id: string;
       trackingId: string;
@@ -840,7 +885,13 @@ export class ShownStore {
     };
   }): void {
     try {
-      writeJsonObject(this.storage, ShownStore.BFCACHE_EARNED_IMPRESSION_KEY, payload);
+      const stageId = this.bfcacheEarnedStageId(
+        payload.workspaceId,
+        payload.playerId,
+        payload.popup.id
+      );
+      if (!writeJsonObject(this.storage, this.bfcacheEarnedRecordKey(stageId), payload)) return;
+      this.mergeBfcacheEarnedManifest(stageId);
     } catch {
       // Best-effort; in-memory finalize may still complete in this document.
     }
@@ -855,6 +906,7 @@ export class ShownStore {
     apiKey: string;
     baseUrl: string;
     playerToken: string;
+    earnedImpressionAt: string;
     popup: {
       id: string;
       trackingId: string;
@@ -863,37 +915,49 @@ export class ShownStore {
       content: unknown;
     };
   } | null {
-    const raw = readJsonObject<unknown>(this.storage, ShownStore.BFCACHE_EARNED_IMPRESSION_KEY);
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-    const record = raw as Record<string, unknown>;
-    if (record.workspaceId !== workspaceId || record.playerId !== playerId) return null;
-    if (
-      typeof record.apiKey !== 'string' ||
-      typeof record.baseUrl !== 'string' ||
-      typeof record.playerToken !== 'string'
-    ) {
-      return null;
-    }
-    const popup = record.popup;
-    if (typeof popup !== 'object' || popup === null || Array.isArray(popup)) return null;
-    const p = popup as Record<string, unknown>;
-    if (typeof p.id !== 'string' || typeof p.trackingId !== 'string' || typeof p.createdAt !== 'string') {
-      return null;
-    }
-    return {
-      workspaceId,
-      playerId,
-      apiKey: record.apiKey,
-      baseUrl: record.baseUrl,
-      playerToken: record.playerToken,
-      popup: {
-        id: p.id,
-        trackingId: p.trackingId,
-        createdAt: p.createdAt,
-        expiresAt: typeof p.expiresAt === 'string' || p.expiresAt === null ? p.expiresAt : undefined,
-        content: p.content ?? { version: 1, layout: 'modal', size: 'md', title: '' }
+    for (const stageId of this.readBfcacheEarnedManifestIds()) {
+      const decoded = this.decodeBfcacheEarnedStageId(stageId);
+      if (!decoded) continue;
+      if (decoded.workspaceId !== workspaceId || decoded.playerId !== playerId) continue;
+      const raw = readJsonObject<unknown>(this.storage, this.bfcacheEarnedRecordKey(stageId));
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
+      const record = raw as Record<string, unknown>;
+      if (record.workspaceId !== workspaceId || record.playerId !== playerId) continue;
+      if (
+        typeof record.apiKey !== 'string' ||
+        typeof record.baseUrl !== 'string' ||
+        typeof record.playerToken !== 'string' ||
+        typeof record.earnedImpressionAt !== 'string'
+      ) {
+        continue;
       }
-    };
+      const popup = record.popup;
+      if (typeof popup !== 'object' || popup === null || Array.isArray(popup)) continue;
+      const p = popup as Record<string, unknown>;
+      if (
+        typeof p.id !== 'string' ||
+        typeof p.trackingId !== 'string' ||
+        typeof p.createdAt !== 'string'
+      ) {
+        continue;
+      }
+      return {
+        workspaceId,
+        playerId,
+        apiKey: record.apiKey,
+        baseUrl: record.baseUrl,
+        playerToken: record.playerToken,
+        earnedImpressionAt: record.earnedImpressionAt,
+        popup: {
+          id: p.id,
+          trackingId: p.trackingId,
+          createdAt: p.createdAt,
+          expiresAt: typeof p.expiresAt === 'string' || p.expiresAt === null ? p.expiresAt : undefined,
+          content: p.content ?? { version: 1, layout: 'modal', size: 'md', title: '' }
+        }
+      };
+    }
+    return null;
   }
 
   clearStagedBfcacheEarnedImpression(scope?: {
@@ -902,24 +966,26 @@ export class ShownStore {
     popupId?: string;
   }): void {
     try {
-      if (scope) {
-        const raw = readJsonObject<Record<string, unknown>>(
-          this.storage,
-          ShownStore.BFCACHE_EARNED_IMPRESSION_KEY
-        );
-        if (!raw) return;
-        if (raw.workspaceId !== scope.workspaceId || raw.playerId !== scope.playerId) return;
-        const popup = raw.popup;
-        if (
-          scope.popupId &&
-          (typeof popup !== 'object' ||
-            popup === null ||
-            (popup as Record<string, unknown>).id !== scope.popupId)
-        ) {
-          return;
+      const manifest = this.readBfcacheEarnedManifestIds();
+      const remaining: string[] = [];
+      for (const stageId of manifest) {
+        const decoded = this.decodeBfcacheEarnedStageId(stageId);
+        if (!decoded) {
+          remaining.push(stageId);
+          continue;
+        }
+        const matchesScope =
+          !scope ||
+          (decoded.workspaceId === scope.workspaceId &&
+            decoded.playerId === scope.playerId &&
+            (!scope.popupId || scope.popupId === decoded.popupId));
+        if (matchesScope) {
+          this.storage.removeItem(this.bfcacheEarnedRecordKey(stageId));
+        } else {
+          remaining.push(stageId);
         }
       }
-      this.storage.removeItem(ShownStore.BFCACHE_EARNED_IMPRESSION_KEY);
+      this.writeBfcacheEarnedManifestIds(remaining);
     } catch {
       // Best-effort.
     }
