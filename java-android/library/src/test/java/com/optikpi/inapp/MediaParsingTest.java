@@ -209,6 +209,22 @@ public class MediaParsingTest {
   }
 
   @Test
+  public void textOnlyLegacyModalHasStackedPlacementButNoMedia() throws Exception {
+    PopupContent textOnly =
+        PopupContent.tryParse(
+            new JSONObject(
+                """
+                {
+                  "layout": "modal",
+                  "title": "Hello"
+                }
+                """));
+    assertNotNull(textOnly);
+    assertTrue(textOnly.usesLegacyStackedPopup());
+    assertFalse(textOnly.hasMedia());
+  }
+
+  @Test
   public void undeliverableExplicitVideoBackgroundIsNotLegacyStacked() throws Exception {
     PopupContent modalVideoBackgroundNoUrl =
         PopupContent.tryParse(

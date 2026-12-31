@@ -548,7 +548,7 @@ public final class PopupOverlayView extends FrameLayout {
     } else {
       LinearLayout column = new LinearLayout(getContext());
       column.setOrientation(LinearLayout.VERTICAL);
-      if (content.usesLegacyStackedPopup()) {
+      if (content.usesLegacyStackedPopup() && content.hasMedia()) {
         column.addView(
             stackedBandMediaView(content.theme.text),
             new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(modalImageBandHeightDp())));
@@ -643,7 +643,7 @@ public final class PopupOverlayView extends FrameLayout {
     card.setPadding(insetL, insetT, insetR, insetB);
     LinearLayout column = new LinearLayout(getContext());
     column.setOrientation(LinearLayout.VERTICAL);
-    if (legacyStacked) {
+    if (legacyStacked && content.hasMedia()) {
       column.addView(
           stackedBandMediaView(content.theme.text),
           new LinearLayout.LayoutParams(
