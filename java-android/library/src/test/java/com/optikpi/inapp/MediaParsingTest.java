@@ -209,6 +209,30 @@ public class MediaParsingTest {
   }
 
   @Test
+  public void colorOnlyFullscreenDoesNotPrefetchHiddenAttachments() throws Exception {
+    PopupContent colorOnly =
+        PopupContent.tryParse(
+            new JSONObject(
+                """
+                {
+                  "layout": "fullscreen",
+                  "mediaPlacement": "background",
+                  "fullscreenBackground": "color",
+                  "image": { "url": "https://cdn.example/hidden.png" },
+                  "video": {
+                    "url": "https://cdn.example/hidden.mp4",
+                    "posterUrl": "https://cdn.example/hidden-poster.png"
+                  }
+                }
+                """));
+    assertNotNull(colorOnly);
+    assertFalse(colorOnly.usesDisplayedFullBleedBackgroundMedia());
+    assertFalse(colorOnly.rendersVideoMedia());
+    assertFalse(colorOnly.drawsImage());
+    assertNull(OptikpiInAppController.imagePrefetchUrl(colorOnly));
+  }
+
+  @Test
   public void textOnlyLegacyModalHasStackedPlacementButNoMedia() throws Exception {
     PopupContent textOnly =
         PopupContent.tryParse(
@@ -319,9 +343,9 @@ public class MediaParsingTest {
                 }
                 """));
     assertNotNull(classic);
-    assertTrue(classic.rendersVideoMedia());
+    assertFalse(classic.rendersVideoMedia());
     assertEquals("https://cdn.example/poster.jpg", classic.getEffectiveVideoPosterUrl());
-    assertTrue(classic.drawsImage());
+    assertFalse(classic.drawsImage());
 
     PopupContent media =
         PopupContent.tryParse(

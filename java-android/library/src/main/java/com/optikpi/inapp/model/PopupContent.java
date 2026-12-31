@@ -289,13 +289,12 @@ public final class PopupContent {
           return false;
         }
         if (usesDisplayedFullBleedBackgroundMedia()) {
+          return resolveChannelFullBleedCoverMedia().video != null;
+        }
+        if (usesLegacyStackedPopup() && hasMedia()) {
           return true;
         }
-        if (usesLegacyStackedPopup()) {
-          return true;
-        }
-        // Stacked card-band media (e.g. fullscreenBackground: color) still uses PopupMediaView.
-        return hasMedia();
+        return false;
       default:
         return false;
     }
@@ -479,10 +478,17 @@ public final class PopupContent {
     }
     switch (layout) {
       case modal:
+      case fullscreen:
         if (size == PopupSize.iab_300x250) {
           return false;
         }
-        return true;
+        if (usesDisplayedFullBleedBackgroundMedia()) {
+          return resolveChannelFullBleedCoverMedia().image != null;
+        }
+        if (usesLegacyStackedPopup() && hasMedia()) {
+          return true;
+        }
+        return false;
       case bottomSheet:
         return size != PopupSize.sm;
       case toast:

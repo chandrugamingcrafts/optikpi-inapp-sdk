@@ -771,9 +771,11 @@ class PopupContent {
     if (layout == PopupLayout.imageOnly) return true;
     if (layout == PopupLayout.modal || layout == PopupLayout.fullscreen) {
       if (size == PopupSize.iab_300x250) return false;
-      if (usesDisplayedFullBleedBackgroundMedia()) return true;
-      if (usesLegacyStackedPopup()) return true;
-      return hasMedia;
+      if (usesDisplayedFullBleedBackgroundMedia()) {
+        return resolveChannelFullBleedCoverMedia().video != null;
+      }
+      if (usesLegacyStackedPopup() && hasMedia) return true;
+      return false;
     }
     return false;
   }
@@ -781,12 +783,22 @@ class PopupContent {
   /// Whether a still image layer may draw for this payload (matches Java/Android `drawsImage`).
   bool drawsImage() {
     if (image == null) return false;
-    return switch (layout) {
-      PopupLayout.modal => size != PopupSize.iab_300x250,
-      PopupLayout.bottomSheet => size != PopupSize.sm,
-      PopupLayout.toast => size == PopupSize.md,
-      _ => true,
-    };
+    switch (layout) {
+      case PopupLayout.modal:
+      case PopupLayout.fullscreen:
+        if (size == PopupSize.iab_300x250) return false;
+        if (usesDisplayedFullBleedBackgroundMedia()) {
+          return resolveChannelFullBleedCoverMedia().image != null;
+        }
+        if (usesLegacyStackedPopup() && hasMedia) return true;
+        return false;
+      case PopupLayout.bottomSheet:
+        return size != PopupSize.sm;
+      case PopupLayout.toast:
+        return size == PopupSize.md;
+      default:
+        return true;
+    }
   }
 
   /// Same as [usesDisplayedFullBleedBackgroundMedia]; kept for tests written before placement landed.

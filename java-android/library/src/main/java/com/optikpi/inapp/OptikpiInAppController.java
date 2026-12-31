@@ -783,7 +783,7 @@ public final class OptikpiInAppController {
     runOnMain(() -> showTestOnMain(content));
   }
 
-  private static String imagePrefetchUrl(PopupContent content) {
+  static String imagePrefetchUrl(PopupContent content) {
     String waitUrl = null;
     if (content.rendersVideoMedia()) {
       waitUrl = content.getEffectiveVideoPosterUrl();
