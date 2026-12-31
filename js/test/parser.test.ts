@@ -58,6 +58,25 @@ describe('web resolution & sample fixtures', () => {
     expect(resolved.contentLevel).toBe(2);
   });
 
+  it('keeps Web full-bleed after stale color normalization when overlay implies background', () => {
+    const legacyOverlayModal = parsePopupContent({
+      version: 1,
+      layout: 'modal',
+      size: 'md',
+      fullscreenBackground: 'color',
+      image: { url: 'https://cdn.example/hero.png' },
+      overlay: { mode: 'solid', color: '#000000', opacity: 0.5 },
+      title: 'Promo',
+      buttons: [{ label: 'Ok', style: 'primary', action: { type: 'dismiss' } }]
+    })!;
+    expect(legacyOverlayModal.fullscreenBackground).toBeUndefined();
+    expect(resolveMediaPlacement(legacyOverlayModal, 'web')).toBe('background');
+    const resolved = resolveWebPopup(legacyOverlayModal);
+    expect(resolved.legacyStacked).toBe(false);
+    expect(resolved.showMedia).toBe(true);
+    expect(resolved.overlay).not.toBeNull();
+  });
+
   it('clears stale color fullscreenBackground on full-bleed modal parse', () => {
     const content = parsePopupContent({
       version: 1,

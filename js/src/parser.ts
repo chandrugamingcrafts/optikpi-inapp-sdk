@@ -1087,6 +1087,9 @@ function inferLegacyWebMediaPlacement(content: PopupContent): PopupMediaPlacemen
     return 'background';
   }
   if (content.layout === 'modal' && webLayout === 'modal') {
+    if (content.webOverlay != null || content.overlay != null) {
+      return 'background';
+    }
     return 'modal';
   }
   if (

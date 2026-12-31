@@ -90,8 +90,8 @@
       }
     },
     "fullscreenBackground": {
-      "enum": ["image", "color"],
-      "description": "Whether a fullscreen or media-backed modal background uses media (`image` / `video`) or solid `theme.background`. Defaults to `image` when `image.url` or `video.url` is set, else `color`."
+      "enum": ["image", "video", "color"],
+      "description": "Whether a fullscreen or media-backed modal background uses still image (`image`), looping MP4 video (`video`), or solid `theme.background` (`color`). Defaults to `image` when `image.url` is set, `video` when only `video.url` is set, else `color`."
     },
     "mediaPlacement": {
       "enum": ["background", "modal"],
