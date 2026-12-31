@@ -122,6 +122,25 @@ describe('web resolution & sample fixtures', () => {
     expect(cover.image).toBeUndefined();
   });
 
+  it('uses Web image background without inheriting mobile video on full-bleed modal', () => {
+    const webImageNativeVideo = parsePopupContent({
+      version: 1,
+      layout: 'modal',
+      size: 'md',
+      webMediaPlacement: 'background',
+      webFullscreenBackground: 'image',
+      fullscreenBackground: 'video',
+      webImage: { url: 'https://cdn.example/web-hero.png', alt: 'Web still' },
+      video: { url: 'https://cdn.example/mobile-only.mp4', loop: true },
+      overlay: { mode: 'solid', color: '#000000' }
+    })!;
+    expect(resolveFullscreenBackground(webImageNativeVideo, 'web')).toBe('image');
+    const cover = resolveChannelFullBleedCoverMedia(webImageNativeVideo, 'web');
+    expect(cover.image?.url).toBe('https://cdn.example/web-hero.png');
+    expect(cover.video).toBeUndefined();
+    expect(resolveWebPopup(webImageNativeVideo).video).toBeUndefined();
+  });
+
   it('keeps still fallback separate from video poster in cover media', () => {
     const withPosterAndStill = parsePopupContent({
       version: 1,

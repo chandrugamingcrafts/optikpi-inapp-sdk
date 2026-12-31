@@ -907,6 +907,9 @@ export function resolveChannelBackgroundVideo(
   channel: PopupPreviewChannel
 ): PopupVideo | undefined {
   if (channel === 'web') {
+    if (content.webFullscreenBackground === 'image') {
+      return content.webVideo?.url ? content.webVideo : undefined;
+    }
     if (content.webFullscreenBackground === 'video') {
       const deliverable = resolveWebDeliverableVideo(content);
       return deliverable?.url ? deliverable : undefined;
@@ -943,6 +946,9 @@ function usesLegacyImageModeFullBleedVideo(
 ): boolean {
   const explicitType = explicitBackgroundTypeForChannel(content, channel);
   if (explicitType === 'video' || explicitType === 'color') {
+    return false;
+  }
+  if (channel === 'web' && content.webFullscreenBackground != null) {
     return false;
   }
   const backgroundVideo = resolveChannelBackgroundVideo(content, channel);
