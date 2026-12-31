@@ -140,6 +140,46 @@ describe('web resolution & sample fixtures', () => {
     expect(cover.video?.posterUrl).toBe('https://cdn.example/poster.png');
   });
 
+  it('honors shared fullscreenBackground color on Web when webFullscreenBackground is unset', () => {
+    const sharedColorFullscreen = parsePopupContent({
+      version: 1,
+      layout: 'fullscreen',
+      size: 'md',
+      mediaPlacement: 'background',
+      fullscreenBackground: 'color',
+      title: 'Color only',
+      image: { url: 'https://cdn.example/unused.png' },
+      theme: {
+        background: '#FFFFFF',
+        text: '#101828',
+        primary: '#7F56D9',
+        overlayOpacity: 0.5,
+        radius: 16
+      },
+      buttons: [{ label: 'Ok', style: 'primary', action: { type: 'dismiss' } }]
+    })!;
+    expect(resolveFullscreenBackground(sharedColorFullscreen, 'web')).toBe('color');
+    expect(usesDisplayedFullBleedBackgroundMedia(sharedColorFullscreen, 'web')).toBe(false);
+    const resolved = resolveWebPopup(sharedColorFullscreen);
+    expect(resolved.showMedia).toBe(false);
+  });
+
+  it('inherits shared video on Web for native IAB modals when Web fields configure media', () => {
+    const nativeIabWebModal = parsePopupContent({
+      version: 1,
+      layout: 'modal',
+      size: 'iab_300x250',
+      webLayout: 'modal',
+      webSize: 'lg',
+      webMediaPlacement: 'background',
+      webFullscreenBackground: 'video',
+      video: { url: 'https://cdn.example/shared.mp4', loop: true },
+      overlay: { mode: 'solid', color: '#000000' }
+    })!;
+    expect(resolveWebVideo(nativeIabWebModal)?.url).toBe('https://cdn.example/shared.mp4');
+    expect(resolveWebPopup(nativeIabWebModal).showMedia).toBe(true);
+  });
+
   it('blocks legacy stacked band for webFullscreenBackground color on fullscreen rows', () => {
     const colorOnlyFullscreen = parsePopupContent({
       version: 1,
@@ -480,8 +520,6 @@ describe('web resolution & sample fixtures', () => {
     };
   expect(
       resolveWebVideo({
-        layout: 'modal',
-        size: 'md',
         webVideo: webOnly,
         video: { url: 'https://cdn.example/mobile.mp4', loop: true, muted: true }
       })

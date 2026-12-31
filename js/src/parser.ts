@@ -757,20 +757,14 @@ export function resolveWebImage(
     : { url: deliverable.url };
 }
 
-type WebDeliverableVideoInput = Pick<
-  PopupContent,
-  'webVideo' | 'video' | 'webVideoDisabled' | 'layout' | 'size'
->;
+type WebDeliverableVideoInput = Pick<PopupContent, 'webVideo' | 'video' | 'webVideoDisabled'>;
 
 /** Effective looping video on Web (`webVideo` override, unless Web video is explicitly disabled). */
 export function resolveWebDeliverableVideo(content: WebDeliverableVideoInput): PopupVideo | undefined {
   if (content.webVideoDisabled) {
     return content.webVideo?.url ? content.webVideo : undefined;
   }
-  const mobileFallback = isMobileIabFixedSizeModal(content as PopupContent)
-    ? undefined
-    : content.video;
-  return content.webVideo ?? mobileFallback;
+  return content.webVideo ?? content.video;
 }
 
 /** Effective looping video on Web (`webVideo` override). */
@@ -887,11 +881,9 @@ export function resolveFullscreenBackground(
   content: PopupContent,
   channel: PopupPreviewChannel = 'mobile'
 ): PopupFullscreenBackground {
-  if (channel === 'web' && content.webFullscreenBackground) {
-    return content.webFullscreenBackground;
-  }
-  if (channel === 'mobile' && content.fullscreenBackground) {
-    return content.fullscreenBackground;
+  const explicit = explicitFullscreenBackground(content, channel);
+  if (explicit) {
+    return explicit;
   }
   const hasImage =
     channel === 'web'
@@ -916,7 +908,8 @@ export function resolveChannelBackgroundVideo(
 ): PopupVideo | undefined {
   if (channel === 'web') {
     if (content.webFullscreenBackground === 'video') {
-      return content.webVideo?.url ? content.webVideo : undefined;
+      const deliverable = resolveWebDeliverableVideo(content);
+      return deliverable?.url ? deliverable : undefined;
     }
     if (content.webVideo?.url) {
       return content.webVideo;
