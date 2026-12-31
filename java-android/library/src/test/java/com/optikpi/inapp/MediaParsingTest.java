@@ -150,6 +150,47 @@ public class MediaParsingTest {
         "https://cdn.example/clip.mp4",
         videoBackground.resolveChannelFullBleedCoverMedia().video.url);
 
+    PopupContent legacyVideoOnly =
+        PopupContent.tryParse(
+            new JSONObject(
+                """
+                {
+                  "layout": "fullscreen",
+                  "fullscreenBackground": "image",
+                  "video": { "url": "https://cdn.example/legacy-bg.mp4" }
+                }
+                """));
+    assertNotNull(legacyVideoOnly);
+    assertTrue(legacyVideoOnly.usesDisplayedFullBleedBackgroundMedia());
+    assertEquals(
+        "https://cdn.example/legacy-bg.mp4",
+        legacyVideoOnly.resolveChannelFullBleedCoverMedia().video.url);
+    assertNull(legacyVideoOnly.resolveChannelFullBleedCoverMedia().image);
+
+    PopupContent posterAndStill =
+        PopupContent.tryParse(
+            new JSONObject(
+                """
+                {
+                  "layout": "modal",
+                  "mediaPlacement": "background",
+                  "fullscreenBackground": "video",
+                  "image": { "url": "https://cdn.example/still.png" },
+                  "video": {
+                    "url": "https://cdn.example/clip.mp4",
+                    "posterUrl": "https://cdn.example/poster.png"
+                  },
+                  "overlay": { "mode": "solid", "color": "#000000" }
+                }
+                """));
+    assertNotNull(posterAndStill);
+    assertEquals(
+        "https://cdn.example/still.png",
+        posterAndStill.resolveChannelFullBleedCoverMedia().image.url);
+    assertEquals(
+        "https://cdn.example/poster.png",
+        posterAndStill.resolveChannelFullBleedCoverMedia().video.posterUrl);
+
     PopupContent mediaOnly =
         PopupContent.tryParse(
             new JSONObject(

@@ -711,7 +711,8 @@ class PopupContent {
   bool _hasDeliverableBackgroundAsset(PopupFullscreenBackground type) => switch (type) {
     PopupFullscreenBackground.color => false,
     PopupFullscreenBackground.video => video != null,
-    PopupFullscreenBackground.image => image != null,
+    PopupFullscreenBackground.image =>
+      image != null || _usesLegacyImageModeFullBleedVideo(),
   };
 
   bool _usesLegacyImageModeFullBleedVideo() {
@@ -745,12 +746,7 @@ class PopupContent {
   }
 
   ({PopupImage? image, PopupVideo? video}) _videoFullBleedCoverMedia(PopupVideo backgroundVideo) {
-    final still = image;
-    final posterImage =
-        backgroundVideo.posterUrl != null && !backgroundVideo.posterUrl!.startsWith('gradient:')
-            ? PopupImage(url: backgroundVideo.posterUrl!, alt: still?.alt ?? '')
-            : still;
-    return (image: posterImage, video: backgroundVideo);
+    return (image: image, video: backgroundVideo);
   }
 
   /// Clears a stale `fullscreenBackground: color` on modals that still deliver full-bleed media.

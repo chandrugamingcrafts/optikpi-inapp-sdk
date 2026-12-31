@@ -203,7 +203,7 @@ public final class PopupContent {
     return switch (type) {
       case color -> false;
       case video -> video != null;
-      case image -> image != null;
+      case image -> image != null || usesLegacyImageModeFullBleedVideo();
     };
   }
 
@@ -240,13 +240,7 @@ public final class PopupContent {
   }
 
   private ChannelCoverMedia videoFullBleedCoverMedia(PopupVideo backgroundVideo) {
-    PopupImage still = image;
-    PopupImage posterImage = still;
-    if (backgroundVideo.posterUrl != null && !backgroundVideo.posterUrl.startsWith("gradient:")) {
-      String alt = still != null && still.alt != null ? still.alt : "";
-      posterImage = new PopupImage(backgroundVideo.posterUrl, alt, still != null ? still.tapAction : null, still != null ? still.webTapAction : null);
-    }
-    return new ChannelCoverMedia(posterImage, backgroundVideo);
+    return new ChannelCoverMedia(image, backgroundVideo);
   }
 
   public boolean hasMediaBackground() {

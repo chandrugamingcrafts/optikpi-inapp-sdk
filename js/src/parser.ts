@@ -938,13 +938,9 @@ function resolveVideoFullBleedCoverMedia(
       : content.image?.url
         ? content.image
         : undefined;
-  const posterImage =
-    video.posterUrl && !video.posterUrl.startsWith('gradient:')
-      ? { url: video.posterUrl, alt: stillFallback?.alt ?? '' }
-      : stillFallback;
   return {
     video,
-    image: posterImage ? posterImage : undefined
+    image: stillFallback
   };
 }
 
@@ -978,9 +974,15 @@ function channelHasDeliverableBackgroundAsset(
     return Boolean(resolveChannelBackgroundVideo(content, channel)?.url);
   }
   if (channel === 'web') {
-    return Boolean(content.webImage?.url || content.image?.url);
+    if (content.webImage?.url || content.image?.url) {
+      return true;
+    }
+    return usesLegacyImageModeFullBleedVideo(content, channel);
   }
-  return Boolean(content.image?.url);
+  if (content.image?.url) {
+    return true;
+  }
+  return usesLegacyImageModeFullBleedVideo(content, channel);
 }
 
 /** Image and video for full-bleed cover renderers on Web or mobile. */
@@ -1143,7 +1145,11 @@ function legacyStackedBlockedByColorOnlyFlag(
   content: PopupContent,
   channel: PopupPreviewChannel
 ): boolean {
-  if (content.fullscreenBackground !== 'color') {
+  const colorOnlyFlag =
+    channel === 'web'
+      ? content.webFullscreenBackground === 'color' || content.fullscreenBackground === 'color'
+      : content.fullscreenBackground === 'color';
+  if (!colorOnlyFlag) {
     return false;
   }
   if (channel === 'web') {

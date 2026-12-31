@@ -109,6 +109,61 @@ describe('web resolution & sample fixtures', () => {
     expect(resolved.imageTapAction?.value).toBe('https://example.com/promo');
   });
 
+  it('delivers legacy image-mode fullscreen with video-only payloads', () => {
+    const legacyVideoOnly = parsePopupContent({
+      version: 1,
+      layout: 'fullscreen',
+      fullscreenBackground: 'image',
+      video: { url: 'https://cdn.example/legacy-bg.mp4' }
+    })!;
+    expect(usesDisplayedFullBleedBackgroundMedia(legacyVideoOnly, 'mobile')).toBe(true);
+    const cover = resolveChannelFullBleedCoverMedia(legacyVideoOnly, 'mobile');
+    expect(cover.video?.url).toBe('https://cdn.example/legacy-bg.mp4');
+    expect(cover.image).toBeUndefined();
+  });
+
+  it('keeps still fallback separate from video poster in cover media', () => {
+    const withPosterAndStill = parsePopupContent({
+      version: 1,
+      layout: 'modal',
+      webMediaPlacement: 'background',
+      webFullscreenBackground: 'video',
+      image: { url: 'https://cdn.example/still.png', alt: 'Still' },
+      webVideo: {
+        url: 'https://cdn.example/clip.mp4',
+        posterUrl: 'https://cdn.example/poster.png'
+      },
+      overlay: { mode: 'solid', color: '#000000' }
+    })!;
+    const cover = resolveChannelFullBleedCoverMedia(withPosterAndStill, 'web');
+    expect(cover.image?.url).toBe('https://cdn.example/still.png');
+    expect(cover.video?.posterUrl).toBe('https://cdn.example/poster.png');
+  });
+
+  it('blocks legacy stacked band for webFullscreenBackground color on fullscreen rows', () => {
+    const colorOnlyFullscreen = parsePopupContent({
+      version: 1,
+      layout: 'fullscreen',
+      size: 'md',
+      title: 'Color only',
+      body: 'No band media',
+      webFullscreenBackground: 'color',
+      image: { url: 'https://cdn.example/unused.png' },
+      theme: {
+        background: '#FFFFFF',
+        text: '#101828',
+        primary: '#7F56D9',
+        overlayOpacity: 0.5,
+        radius: 16
+      },
+      buttons: [{ label: 'Ok', style: 'primary', action: { type: 'dismiss' } }]
+    })!;
+    expect(resolveMediaPlacement(colorOnlyFullscreen, 'web')).toBe('modal');
+    const resolved = resolveWebPopup(colorOnlyFullscreen);
+    expect(resolved.legacyStacked).toBe(false);
+    expect(resolved.showMedia).toBe(false);
+  });
+
   it('treats legacy rows without placement or overlay as stacked (not full-bleed)', () => {
     const content = parsePopupContent(sampleLegacyStackedModal);
     expect(content).not.toBeNull();

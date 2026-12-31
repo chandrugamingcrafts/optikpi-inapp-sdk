@@ -231,6 +231,37 @@ void main() {
       expect(fullscreenVideo.usesDisplayedFullBleedBackgroundMedia(), isTrue);
     });
 
+    test('legacy image-mode fullscreen with video-only still delivers full-bleed video', () {
+      final legacyVideoOnly =
+          PopupContent.tryParse({
+            'layout': 'fullscreen',
+            'fullscreenBackground': 'image',
+            'video': {'url': 'https://cdn.example/legacy-bg.mp4'},
+          })!;
+      expect(legacyVideoOnly.usesDisplayedFullBleedBackgroundMedia(), isTrue);
+      final cover = legacyVideoOnly.resolveChannelFullBleedCoverMedia();
+      expect(cover.video?.url, 'https://cdn.example/legacy-bg.mp4');
+      expect(cover.image, isNull);
+    });
+
+    test('full-bleed cover keeps still fallback distinct from video posterUrl', () {
+      final withPosterAndStill =
+          PopupContent.tryParse({
+            'layout': 'modal',
+            'mediaPlacement': 'background',
+            'fullscreenBackground': 'video',
+            'image': {'url': 'https://cdn.example/still.png', 'alt': 'Still'},
+            'video': {
+              'url': 'https://cdn.example/clip.mp4',
+              'posterUrl': 'https://cdn.example/poster.png',
+            },
+            'overlay': {'mode': 'solid', 'color': '#000000'},
+          })!;
+      final cover = withPosterAndStill.resolveChannelFullBleedCoverMedia();
+      expect(cover.image?.url, 'https://cdn.example/still.png');
+      expect(cover.video?.posterUrl, 'https://cdn.example/poster.png');
+    });
+
     test('showTextAndButtons and legacy contentTextRequired hide copy', () {
       final mediaOnly =
           PopupContent.tryParse({
