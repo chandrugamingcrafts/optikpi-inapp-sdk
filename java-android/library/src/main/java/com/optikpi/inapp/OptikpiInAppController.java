@@ -923,7 +923,7 @@ public final class OptikpiInAppController {
 
   private void tapImageOnMain(ActivePopup active) {
     PopupAction action = active.getContent().image != null ? active.getContent().image.tapAction : null;
-    if (action == null && active.getContent().layout != PopupLayout.imageOnly) {
+    if (action == null && !active.getContent().isMediaOnlyTapTarget()) {
       return;
     }
     if (!closeOnMain(active, false)) {

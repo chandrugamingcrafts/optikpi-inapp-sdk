@@ -686,7 +686,8 @@ describe('Modal renderer (Shadow DOM)', () => {
         overlayOpacity: 0.5,
         radius: 16
       },
-      fullscreenBackground: 'color',
+      webFullscreenBackground: 'color',
+      webMediaPlacement: 'background',
       overlay: { mode: 'solid', color: '#000000', opacity: 1 },
       image: { url: 'https://cdn.example/unused.png', alt: 'unused' },
       buttons: [{ label: 'Ok', style: 'primary', action: { type: 'dismiss' } }]

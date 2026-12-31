@@ -9,6 +9,7 @@ import {
   resolveWebOverlay,
   resolveMediaPlacement,
   resolveFullscreenBackground,
+  resolveChannelFullBleedCoverMedia,
   resolveWebPopup,
   resolveWebSize,
   resolveWebVideo,
@@ -55,6 +56,57 @@ describe('web resolution & sample fixtures', () => {
     expect(resolved.legacyStacked).toBe(true);
     expect(resolved.showMedia).toBe(false);
     expect(resolved.contentLevel).toBe(2);
+  });
+
+  it('clears stale color fullscreenBackground on full-bleed modal parse', () => {
+    const content = parsePopupContent({
+      version: 1,
+      layout: 'modal',
+      size: 'md',
+      mediaPlacement: 'background',
+      fullscreenBackground: 'color',
+      image: { url: 'https://cdn.example/a.png' },
+      overlay: { mode: 'solid', color: '#000000' }
+    });
+    expect(content?.fullscreenBackground).toBeUndefined();
+    expect(usesDisplayedFullBleedBackgroundMedia(content!, 'web')).toBe(true);
+  });
+
+  it('resolves video background and media-only Web modals', () => {
+    const videoBackground = parsePopupContent({
+      version: 1,
+      layout: 'modal',
+      size: 'md',
+      webMediaPlacement: 'background',
+      webFullscreenBackground: 'video',
+      webVideo: { url: 'https://cdn.example/clip.mp4' },
+      overlay: { mode: 'solid', color: '#000000' }
+    });
+    expect(videoBackground).not.toBeNull();
+    expect(resolveFullscreenBackground(videoBackground!, 'web')).toBe('video');
+    expect(resolveChannelFullBleedCoverMedia(videoBackground!, 'web').video?.url).toBe(
+      'https://cdn.example/clip.mp4'
+    );
+
+    const mediaOnly = parsePopupContent({
+      version: 1,
+      layout: 'modal',
+      webLayout: 'modal',
+      webShowTextAndButtons: false,
+      webMediaPlacement: 'background',
+      webFullscreenBackground: 'image',
+      image: {
+        url: 'https://cdn.example/a.png',
+        webTapAction: { type: 'url', value: 'https://example.com/promo' }
+      },
+      title: 'Hidden'
+    });
+    expect(mediaOnly).not.toBeNull();
+    const resolved = resolveWebPopup(mediaOnly!);
+    expect(resolved.title).toBeUndefined();
+    expect(resolved.buttons).toHaveLength(0);
+    expect(resolved.showMedia).toBe(true);
+    expect(resolved.imageTapAction?.value).toBe('https://example.com/promo');
   });
 
   it('treats legacy rows without placement or overlay as stacked (not full-bleed)', () => {
@@ -373,6 +425,8 @@ describe('web resolution & sample fixtures', () => {
     };
   expect(
       resolveWebVideo({
+        layout: 'modal',
+        size: 'md',
         webVideo: webOnly,
         video: { url: 'https://cdn.example/mobile.mp4', loop: true, muted: true }
       })

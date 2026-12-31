@@ -507,7 +507,7 @@ class OptikpiInAppController with WidgetsBindingObserver {
 
   void tapImage(ActivePopup active) {
     final action = active.content.image?.tapAction;
-    if (action == null && active.content.layout != PopupLayout.imageOnly) return;
+    if (action == null && !active.content.isMediaOnlyTapTarget()) return;
     if (!close(active, dismissed: false)) return;
     _track(active, PopupEventType.click);
     if (action != null) _perform(active, action);

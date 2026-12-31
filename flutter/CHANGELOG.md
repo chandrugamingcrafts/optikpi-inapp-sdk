@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.1
+
+- Aligns with Library editor popup background types on `feature/popup-background-type-cards`: `fullscreenBackground: video`, stale `color` flag normalization on full-bleed modals, `resolveChannelFullBleedCoverMedia`, media-only modals via `showTextAndButtons` / `contentTextRequired`, and backward compatibility with `layout: imageOnly`.
+
 ## 0.4.0
 
 Full-bleed media backgrounds, looping muted MP4 video, overlays, and vertical content levels for full-screen and modal pop-ups.

@@ -411,6 +411,20 @@ public final class PopupOverlayView extends FrameLayout {
         getContext(), content.video, content.image, images, placeholderArgb);
   }
 
+  /** Full-bleed cover respects explicit Image / Video background type. */
+  private View fullBleedMediaView(int placeholderArgb) {
+    PopupContent.ChannelCoverMedia cover = content.resolveChannelFullBleedCoverMedia();
+    return new PopupMediaView(
+        getContext(), cover.video, cover.image, images, placeholderArgb);
+  }
+
+  private java.util.List<PopupButton> deliverableButtons(java.util.List<PopupButton> source) {
+    if (!content.resolveShowTextAndButtons()) {
+      return java.util.Collections.emptyList();
+    }
+    return source;
+  }
+
   /** Stacked modal/fullscreen band: preserve legacy image {@code tapAction} like {@link #imageView}. */
   private View stackedBandMediaView(int placeholderArgb) {
     View media = mediaView(placeholderArgb);
@@ -432,12 +446,17 @@ public final class PopupOverlayView extends FrameLayout {
       if (content.image.alt != null && !content.image.alt.isEmpty()) {
         spacer.setContentDescription(content.image.alt);
       }
-      if (content.image.tapAction != null) {
-        spacer.setClickable(true);
-        spacer.setOnClickListener(v -> callbacks.onImageTap());
-      }
+    }
+    if (imageTapEnabled()) {
+      spacer.setClickable(true);
+      spacer.setOnClickListener(v -> callbacks.onImageTap());
     }
     return spacer;
+  }
+
+  private boolean imageTapEnabled() {
+    return content.image != null && content.image.tapAction != null
+        || content.isMediaOnlyTapTarget();
   }
 
   private LinearLayout mediaContentColumn(
@@ -493,7 +512,8 @@ public final class PopupOverlayView extends FrameLayout {
   private void buildModal() {
     boolean iab = content.size == PopupSize.iab_300x250;
     int width = cardWidth(content.size);
-    java.util.List<PopupButton> buttons = iab ? limit(content.buttons, 1) : content.buttons;
+    java.util.List<PopupButton> buttons =
+        deliverableButtons(iab ? limit(content.buttons, 1) : content.buttons);
     if (com.optikpi.inapp.InAppLog.isDebug()) {
       com.optikpi.inapp.InAppLog.log(
           "modal build placement="
@@ -519,7 +539,7 @@ public final class PopupOverlayView extends FrameLayout {
       ScrollView scroll = new ScrollView(getContext());
       scroll.addView(textBlock());
       inner.addView(scroll, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f));
-      View buttonRow = buttons(limit(content.buttons, 1), false);
+      View buttonRow = buttons(deliverableButtons(limit(content.buttons, 1)), false);
       if (buttonRow != null) {
         inner.addView(buttonRow);
       }
@@ -537,7 +557,7 @@ public final class PopupOverlayView extends FrameLayout {
       body.setOrientation(LinearLayout.VERTICAL);
       body.setBackgroundColor(content.theme.background);
       body.setPadding(dp(20), dp(20), dp(20), dp(20));
-      addTextAndButtons(body, content.buttons);
+      addTextAndButtons(body, deliverableButtons(content.buttons));
       column.addView(body);
       ScrollView scroll = new ScrollView(getContext());
       scroll.addView(column);
@@ -566,8 +586,10 @@ public final class PopupOverlayView extends FrameLayout {
     int minHeight = Math.min(modalMediaMinHeight(width), maxCardHeight());
 
     MediaBackdropLayout mediaStack = new MediaBackdropLayout(getContext());
+    View coverMedia = fullBleedMediaView(MEDIA_TEXT_COLOR);
+    bindFullBleedMediaTap(coverMedia);
     mediaStack.addView(
-        mediaView(MEDIA_TEXT_COLOR),
+        coverMedia,
         new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
     addMediaOverlayIfConfigured(mediaStack);
 
@@ -631,7 +653,7 @@ public final class PopupOverlayView extends FrameLayout {
     body.setOrientation(LinearLayout.VERTICAL);
     body.setBackgroundColor(content.theme.background);
     body.setPadding(dp(24), dp(24), dp(24), dp(24));
-    addLegacyFullscreenTextAndButtons(body, content.buttons);
+    addLegacyFullscreenTextAndButtons(body, deliverableButtons(content.buttons));
     column.addView(
         body, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f));
     ScrollView scroll = new ScrollView(getContext());
@@ -648,13 +670,16 @@ public final class PopupOverlayView extends FrameLayout {
     card.setBackgroundColor(content.theme.background);
 
     FrameLayout stack = new FrameLayout(getContext());
+    View coverMedia = fullBleedMediaView(MEDIA_TEXT_COLOR);
+    bindFullBleedMediaTap(coverMedia);
     stack.addView(
-        mediaView(MEDIA_TEXT_COLOR),
+        coverMedia,
         new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
     addMediaOverlayIfConfigured(stack);
 
     LinearLayout contentColumn =
-        mediaContentColumn(content.buttons, MEDIA_TEXT_COLOR, content.contentLevel);
+        mediaContentColumn(
+            deliverableButtons(content.buttons), MEDIA_TEXT_COLOR, content.contentLevel);
     ScrollView scroll = new ScrollView(getContext());
     scroll.setPadding(
         dp(24) + insetL, dp(48) + insetT, dp(24) + insetR, dp(24) + insetB);
@@ -709,7 +734,7 @@ public final class PopupOverlayView extends FrameLayout {
     LinearLayout body = new LinearLayout(getContext());
     body.setOrientation(LinearLayout.VERTICAL);
     body.setPadding(dp(20), dp(20), dp(20), dp(20));
-    addTextAndButtons(body, content.buttons);
+    addTextAndButtons(body, deliverableButtons(content.buttons));
     column.addView(body);
     ScrollView scroll = new ScrollView(getContext());
     scroll.setFillViewport(true);
@@ -752,7 +777,7 @@ public final class PopupOverlayView extends FrameLayout {
     row.addView(text, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
     // The action takes at most 45% of the banner, as in the Flutter renderer, so a long label is
     // cut short and never squeezes out the text or pushes the close target off the card.
-    View buttons = buttons(content.buttons, true, Math.round(width * 0.45f));
+    View buttons = buttons(deliverableButtons(content.buttons), true, Math.round(width * 0.45f));
     if (buttons != null) {
       LinearLayout.LayoutParams buttonParams =
           new LinearLayout.LayoutParams(
@@ -804,7 +829,7 @@ public final class PopupOverlayView extends FrameLayout {
       body.setPadding(0, dp(hasTitle() ? 2 : 0), 0, 0);
       text.addView(body);
     }
-    View buttons = buttons(content.buttons, true);
+    View buttons = buttons(deliverableButtons(content.buttons), true);
     if (buttons != null) {
       buttons.setPadding(0, dp(8), 0, 0);
       text.addView(buttons);
@@ -864,12 +889,24 @@ public final class PopupOverlayView extends FrameLayout {
     return list.size() <= max ? list : list.subList(0, max);
   }
 
+  private void bindFullBleedMediaTap(View media) {
+    if (!imageTapEnabled()) {
+      return;
+    }
+    media.setClickable(true);
+    media.setOnClickListener(v -> callbacks.onImageTap());
+  }
+
   private boolean hasTitle() {
-    return content.title != null && !content.title.isEmpty();
+    return content.resolveShowTextAndButtons()
+        && content.title != null
+        && !content.title.isEmpty();
   }
 
   private boolean hasBody() {
-    return content.body != null && !content.body.isEmpty();
+    return content.resolveShowTextAndButtons()
+        && content.body != null
+        && !content.body.isEmpty();
   }
 
   private void addTextAndButtons(LinearLayout parent, java.util.List<PopupButton> buttons) {

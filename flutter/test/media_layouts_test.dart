@@ -698,6 +698,34 @@ void main() {
     expect(find.byKey(PopupKeys.close), findsNothing);
   });
 
+  testWidgets('migrated media-only modal hides title and buttons but keeps cover media', (
+    tester,
+  ) async {
+    final content =
+        PopupContent.tryParse({
+          'version': 1,
+          'layout': 'modal',
+          'size': 'md',
+          'showTextAndButtons': false,
+          'mediaPlacement': 'background',
+          'fullscreenBackground': 'image',
+          'image': {'url': 'gradient:#101828,#7F56D9'},
+          'title': 'Should not show',
+          'buttons': [
+            {
+              'label': 'CTA',
+              'style': 'primary',
+              'action': {'type': 'dismiss'},
+            },
+          ],
+          'overlay': {'mode': 'solid', 'color': '#000000', 'opacity': 0},
+        })!;
+    await _pumpPopup(tester, content);
+    expect(find.byKey(PopupKeys.modalCoverMedia), findsOneWidget);
+    expect(find.text('Should not show'), findsNothing);
+    expect(find.byKey(PopupKeys.button(0)), findsNothing);
+  });
+
   testWidgets('media modal without explicit overlay renders default contrast overlay', (
     tester,
   ) async {

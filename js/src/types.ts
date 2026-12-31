@@ -12,7 +12,7 @@ export type WebModalSize = 'sm' | 'md' | 'lg';
 
 export type PopupPosition = 'top' | 'bottom' | 'center' | 'topRight' | 'bottomRight';
 
-export type PopupFullscreenBackground = 'image' | 'color';
+export type PopupFullscreenBackground = 'image' | 'video' | 'color';
 
 /** Whether attached media fills the card (`background`) or sits in the top band (`modal`). */
 export type PopupMediaPlacement = 'background' | 'modal';
@@ -159,13 +159,20 @@ export type PopupContent = {
   /** Web SDK: same choices as `mediaPlacement`, independent of mobile. */
   webMediaPlacement?: PopupMediaPlacement;
   fullscreenBackground?: PopupFullscreenBackground;
+  webFullscreenBackground?: PopupFullscreenBackground;
   overlay?: PopupOverlay;
+  webOverlay?: PopupOverlay;
+  showTextAndButtons?: boolean;
+  webShowTextAndButtons?: boolean;
+  contentTextRequired?: boolean;
   contentLevel?: PopupContentLevel;
   webLayout?: 'modal' | 'imageOnly';
   webSize?: PopupSize;
   webContentLevel?: WebContentLevel;
   webImage?: PopupWebImage;
   webVideo?: PopupVideo;
+  /** When true, Web delivery uses no inherited mobile `video` unless `webVideo` is set. */
+  webVideoDisabled?: boolean;
 };
 
 export type InAppPopup = {

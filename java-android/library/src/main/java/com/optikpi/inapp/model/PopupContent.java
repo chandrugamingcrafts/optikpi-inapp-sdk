@@ -37,6 +37,10 @@ public final class PopupContent {
   public final PopupFullscreenBackground fullscreenBackground;
   public final PopupMediaPlacement mediaPlacement;
   public final PopupOverlay overlay;
+  /** When false, title, body and buttons are hidden (media-only modal after imageOnly migration). */
+  public final Boolean showTextAndButtons;
+  /** Legacy flag; {@code false} hides copy like {@link #showTextAndButtons} when that field is omitted. */
+  public final Boolean contentTextRequired;
   public final PopupContentLevel contentLevel;
   public final PopupWebLayout webLayout;
   public final PopupSize webSize;
@@ -61,6 +65,8 @@ public final class PopupContent {
       PopupFullscreenBackground fullscreenBackground,
       PopupMediaPlacement mediaPlacement,
       PopupOverlay overlay,
+      Boolean showTextAndButtons,
+      Boolean contentTextRequired,
       PopupContentLevel contentLevel,
       PopupWebLayout webLayout,
       PopupSize webSize,
@@ -83,6 +89,8 @@ public final class PopupContent {
     this.fullscreenBackground = fullscreenBackground;
     this.mediaPlacement = mediaPlacement;
     this.overlay = overlay;
+    this.showTextAndButtons = showTextAndButtons;
+    this.contentTextRequired = contentTextRequired;
     this.contentLevel = contentLevel;
     this.webLayout = webLayout;
     this.webSize = webSize;
@@ -98,12 +106,50 @@ public final class PopupContent {
     return image != null || video != null;
   }
 
-  /** Matches {@code resolveFullscreenBackground} in popup.types.ts (runtime default, not stored on parse). */
-  public PopupFullscreenBackground getEffectiveFullscreenBackground() {
+  /** Resolves full-bleed background type on mobile (matches {@code resolveFullscreenBackground}). */
+  public PopupFullscreenBackground resolveFullscreenBackground() {
     if (fullscreenBackground != null) {
       return fullscreenBackground;
     }
-    return hasMedia() ? PopupFullscreenBackground.image : PopupFullscreenBackground.color;
+    if (image != null) {
+      return PopupFullscreenBackground.image;
+    }
+    if (video != null) {
+      return PopupFullscreenBackground.video;
+    }
+    return PopupFullscreenBackground.color;
+  }
+
+  /** Same as {@link #resolveFullscreenBackground}; name kept for older call sites. */
+  public PopupFullscreenBackground getEffectiveFullscreenBackground() {
+    return resolveFullscreenBackground();
+  }
+
+  /** True when title, body and buttons render (default on). */
+  public boolean resolveShowTextAndButtons() {
+    if (showTextAndButtons != null) {
+      return showTextAndButtons;
+    }
+    if (contentTextRequired != null && !contentTextRequired) {
+      return false;
+    }
+    return true;
+  }
+
+  /** Image taps without {@code tapAction} still dismiss on imageOnly and media-only full-bleed modals. */
+  public boolean isMediaOnlyTapTarget() {
+    return layout == PopupLayout.imageOnly
+        || (!resolveShowTextAndButtons() && usesDisplayedFullBleedBackgroundMedia());
+  }
+
+  public static final class ChannelCoverMedia {
+    public final PopupImage image;
+    public final PopupVideo video;
+
+    public ChannelCoverMedia(PopupImage image, PopupVideo video) {
+      this.image = image;
+      this.video = video;
+    }
   }
 
   /** Port of {@code resolveMediaPlacement} in popup.types.ts. */
@@ -140,16 +186,67 @@ public final class PopupContent {
     if (resolveMediaPlacement() != PopupMediaPlacement.background) {
       return false;
     }
-    if (!hasMedia()) {
-      return false;
-    }
-    if (fullscreenBackground == PopupFullscreenBackground.color) {
+    PopupFullscreenBackground backgroundType = resolveFullscreenBackground();
+    if (backgroundType == PopupFullscreenBackground.color) {
       return false;
     }
     if (layout == PopupLayout.fullscreen) {
-      return getEffectiveFullscreenBackground() == PopupFullscreenBackground.image;
+      return hasDeliverableBackgroundAsset(backgroundType);
     }
-    return true;
+    if (fullscreenBackground != null) {
+      return hasDeliverableBackgroundAsset(backgroundType);
+    }
+    return image != null || video != null;
+  }
+
+  private boolean hasDeliverableBackgroundAsset(PopupFullscreenBackground type) {
+    return switch (type) {
+      case color -> false;
+      case video -> video != null;
+      case image -> image != null;
+    };
+  }
+
+  private boolean usesLegacyImageModeFullBleedVideo() {
+    if (fullscreenBackground == PopupFullscreenBackground.video
+        || fullscreenBackground == PopupFullscreenBackground.color) {
+      return false;
+    }
+    if (video == null) {
+      return false;
+    }
+    if (fullscreenBackground == PopupFullscreenBackground.image) {
+      return true;
+    }
+    return resolveFullscreenBackground() == PopupFullscreenBackground.image;
+  }
+
+  /** Image and video for full-bleed cover rendering ({@code resolveChannelFullBleedCoverMedia} mobile). */
+  public ChannelCoverMedia resolveChannelFullBleedCoverMedia() {
+    PopupFullscreenBackground backgroundType = resolveFullscreenBackground();
+    if (backgroundType == PopupFullscreenBackground.color) {
+      return new ChannelCoverMedia(null, null);
+    }
+    if (backgroundType == PopupFullscreenBackground.image) {
+      if (usesLegacyImageModeFullBleedVideo()) {
+        return videoFullBleedCoverMedia(video);
+      }
+      return new ChannelCoverMedia(image, null);
+    }
+    if (video == null) {
+      return new ChannelCoverMedia(null, null);
+    }
+    return videoFullBleedCoverMedia(video);
+  }
+
+  private ChannelCoverMedia videoFullBleedCoverMedia(PopupVideo backgroundVideo) {
+    PopupImage still = image;
+    PopupImage posterImage = still;
+    if (backgroundVideo.posterUrl != null && !backgroundVideo.posterUrl.startsWith("gradient:")) {
+      String alt = still != null && still.alt != null ? still.alt : "";
+      posterImage = new PopupImage(backgroundVideo.posterUrl, alt, still != null ? still.tapAction : null, still != null ? still.webTapAction : null);
+    }
+    return new ChannelCoverMedia(posterImage, backgroundVideo);
   }
 
   public boolean hasMediaBackground() {
@@ -309,6 +406,10 @@ public final class PopupContent {
     PopupFullscreenBackground fullscreenBackground =
         normalizeFullscreenBackgroundForDelivery(
             layout, explicitBackground, explicitPlacement, overlay, image, video);
+    Boolean showTextAndButtons =
+        map.opt("showTextAndButtons") instanceof Boolean b ? b : null;
+    Boolean contentTextRequired =
+        map.opt("contentTextRequired") instanceof Boolean b ? b : null;
 
     return new PopupContent(
         1,
@@ -328,6 +429,8 @@ public final class PopupContent {
         fullscreenBackground,
         explicitPlacement,
         overlay,
+        showTextAndButtons,
+        contentTextRequired,
         parsedLevel,
         PopupEnums.enumByName(PopupWebLayout.class, map.opt("webLayout")),
         PopupEnums.enumByName(PopupSize.class, map.opt("webSize")),

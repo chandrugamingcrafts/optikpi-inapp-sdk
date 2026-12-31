@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1
+
+- Aligns with Library editor popup background types on `feature/popup-background-type-cards`: `fullscreenBackground: video`, `resolveChannelFullBleedCoverMedia`, media-only modals via `showTextAndButtons` / `contentTextRequired`, and backward compatibility with `layout: imageOnly` (parity with Flutter 0.4.1).
+
 ## 0.2.0
 
 Full-bleed media backgrounds, looping muted MP4 video, animated GIF stills, overlays, and vertical content levels for fullscreen and media-backed modals (parity with the Flutter SDK and shared `contract/` fixtures).

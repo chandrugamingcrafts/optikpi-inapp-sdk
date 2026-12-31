@@ -104,6 +104,13 @@ class _Layout {
   PopupTheme get theme => content.theme;
   bool get desktop => screen.width >= popupDesktopBreakpoint;
 
+  bool get _showTextAndButtons => content.resolveShowTextAndButtons();
+
+  List<PopupButton> get _deliverableButtons => _showTextAndButtons ? content.buttons : const [];
+
+  ({PopupImage? image, PopupVideo? video}) get _fullBleedCover =>
+      content.resolveChannelFullBleedCoverMedia();
+
   Widget build() {
     return switch (content.layout) {
       PopupLayout.fullscreen => _fullscreen(),
@@ -246,8 +253,10 @@ class _Layout {
     );
   }
 
-  bool get _hasTitle => content.title != null && content.title!.isNotEmpty;
-  bool get _hasBody => content.body != null && content.body!.isNotEmpty;
+  bool get _hasTitle =>
+      _showTextAndButtons && content.title != null && content.title!.isNotEmpty;
+
+  bool get _hasBody => _showTextAndButtons && content.body != null && content.body!.isNotEmpty;
 
   /// `textBlock`
   Widget _textBlock({Color? foregroundColor}) => Column(
@@ -364,7 +373,7 @@ class _Layout {
   // ---- layouts ------------------------------------------------------------------------------
 
   Widget _wrapMediaTap(Widget child) {
-    if (content.image?.tapAction == null) return child;
+    if (content.image?.tapAction == null && !content.isMediaOnlyTapTarget()) return child;
     return GestureDetector(
       key: PopupKeys.image,
       behavior: HitTestBehavior.opaque,
@@ -413,7 +422,7 @@ class _Layout {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [_textBlock(), _buttons(content.buttons)],
+                              children: [_textBlock(), _buttons(_deliverableButtons)],
                             ),
                           ),
                         ),
@@ -445,8 +454,8 @@ class _Layout {
         if (hasMedia)
           Positioned.fill(
             child: PopupMediaView(
-              video: content.video,
-              image: content.image,
+              video: _fullBleedCover.video,
+              image: _fullBleedCover.image,
               images: view.images,
               placeholder: foreground,
               videoBuilder: view.videoBuilder,
@@ -480,7 +489,7 @@ class _Layout {
                       children: [
                         if (weights.top > 0) Spacer(flex: weights.top),
                         _textBlock(foregroundColor: foreground),
-                        _buttons(content.buttons, foregroundColor: foreground),
+                        _buttons(_deliverableButtons, foregroundColor: foreground),
                         if (weights.bottom > 0) Spacer(flex: weights.bottom),
                       ],
                     ),
@@ -557,7 +566,7 @@ class _Layout {
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.stretch,
                                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                children: [_textBlock(), _buttons(content.buttons)],
+                                children: [_textBlock(), _buttons(_deliverableButtons)],
                               ),
                             ),
                           ),
@@ -600,13 +609,13 @@ class _Layout {
             ],
           ),
         ),
-        if (content.buttons.isNotEmpty) ...[
+        if (_deliverableButtons.isNotEmpty) ...[
           const SizedBox(width: 12),
           // Natural width up to a cap, so a long label ellipsises instead of pushing the title
           // and the close button off screen.
           ConstrainedBox(
             constraints: BoxConstraints(maxWidth: width * 0.45),
-            child: _buttons(content.buttons, compact: true),
+            child: _buttons(_deliverableButtons, compact: true),
           ),
         ],
         if (content.close.show) ...[
@@ -713,9 +722,9 @@ class _Layout {
                           if (_hasTitle) const SizedBox(height: 2),
                           _body(size: 12, height: 16 / 12),
                         ],
-                        if (content.buttons.isNotEmpty) ...[
+                        if (_deliverableButtons.isNotEmpty) ...[
                           const SizedBox(height: 8),
-                          _buttons(content.buttons, compact: true),
+                          _buttons(_deliverableButtons, compact: true),
                         ],
                       ],
                     ),
@@ -866,7 +875,7 @@ class _Layout {
   Widget _modal() {
     final iab = content.size == PopupSize.iab_300x250;
     final width = _cardWidth(content.size);
-    final buttons = iab ? content.buttons.take(1).toList() : content.buttons;
+    final buttons = iab ? _deliverableButtons.take(1).toList() : _deliverableButtons;
     final legacyStacked = content.usesLegacyStackedPopup();
     final showModalMedia = content.usesDisplayedFullBleedBackgroundMedia();
     final maxHeight = (screen.height - insets.vertical) * 0.9;
@@ -905,8 +914,8 @@ class _Layout {
           Positioned.fill(
             child: PopupMediaView(
               key: PopupKeys.modalCoverMedia,
-              video: content.video,
-              image: content.image,
+              video: _fullBleedCover.video,
+              image: _fullBleedCover.image,
               images: view.images,
               placeholder: foreground,
               videoBuilder: view.videoBuilder,

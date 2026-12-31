@@ -130,6 +130,44 @@ public class MediaParsingTest {
   }
 
   @Test
+  public void fullscreenBackgroundVideoAndMediaOnlyFlags() throws Exception {
+    PopupContent videoBackground =
+        PopupContent.tryParse(
+            new JSONObject(
+                """
+                {
+                  "layout": "modal",
+                  "mediaPlacement": "background",
+                  "fullscreenBackground": "video",
+                  "video": { "url": "https://cdn.example/clip.mp4" },
+                  "overlay": { "mode": "solid", "color": "#000000" }
+                }
+                """));
+    assertNotNull(videoBackground);
+    assertEquals(PopupFullscreenBackground.video, videoBackground.resolveFullscreenBackground());
+    assertTrue(videoBackground.usesDisplayedFullBleedBackgroundMedia());
+    assertEquals(
+        "https://cdn.example/clip.mp4",
+        videoBackground.resolveChannelFullBleedCoverMedia().video.url);
+
+    PopupContent mediaOnly =
+        PopupContent.tryParse(
+            new JSONObject(
+                """
+                {
+                  "layout": "modal",
+                  "showTextAndButtons": false,
+                  "mediaPlacement": "background",
+                  "image": { "url": "https://cdn.example/a.png" },
+                  "title": "Hidden"
+                }
+                """));
+    assertNotNull(mediaOnly);
+    assertFalse(mediaOnly.resolveShowTextAndButtons());
+    assertTrue(mediaOnly.isMediaOnlyTapTarget());
+  }
+
+  @Test
   public void effectiveFullscreenBackgroundWithoutStoredDefault() throws Exception {
     PopupContent withImage =
         PopupContent.tryParse(

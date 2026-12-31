@@ -157,7 +157,7 @@ void main() {
       expect(parsed.video?.posterUrl, 'https://cdn.example/poster.jpg');
       expect(parsed.video?.loop, isTrue);
       expect(parsed.video?.muted, isTrue);
-      expect(parsed.effectiveFullscreenBackground, PopupFullscreenBackground.image);
+      expect(parsed.effectiveFullscreenBackground, PopupFullscreenBackground.video);
 
       final blank =
           PopupContent.tryParse({
@@ -191,6 +191,73 @@ void main() {
             'overlay': {'mode': 'radial', 'color': '#000000'},
           })!;
       expect(invalid.overlay, isNull);
+    });
+
+    test('stale fullscreenBackground color on full-bleed modal is cleared on parse', () {
+      final staleColorFlag =
+          PopupContent.tryParse({
+            'layout': 'modal',
+            'size': 'md',
+            'mediaPlacement': 'background',
+            'fullscreenBackground': 'color',
+            'image': {'url': 'https://cdn.example/a.png'},
+            'overlay': {'mode': 'solid', 'color': '#000000'},
+          })!;
+      expect(staleColorFlag.fullscreenBackground, isNull);
+      expect(staleColorFlag.usesDisplayedFullBleedBackgroundMedia(), isTrue);
+    });
+
+    test('fullscreenBackground video resolves cover media and display flags', () {
+      final videoBackground =
+          PopupContent.tryParse({
+            'layout': 'modal',
+            'mediaPlacement': 'background',
+            'fullscreenBackground': 'video',
+            'video': {'url': 'https://cdn.example/clip.mp4'},
+            'overlay': {'mode': 'solid', 'color': '#000000'},
+          })!;
+      expect(videoBackground.resolveFullscreenBackground(), PopupFullscreenBackground.video);
+      expect(videoBackground.usesDisplayedFullBleedBackgroundMedia(), isTrue);
+      expect(videoBackground.resolveChannelFullBleedCoverMedia().video?.url,
+          'https://cdn.example/clip.mp4');
+      expect(videoBackground.resolveChannelFullBleedCoverMedia().image, isNull);
+
+      final fullscreenVideo =
+          PopupContent.tryParse({
+            'layout': 'fullscreen',
+            'fullscreenBackground': 'video',
+            'video': {'url': 'https://cdn.example/bg.mp4'},
+          })!;
+      expect(fullscreenVideo.usesDisplayedFullBleedBackgroundMedia(), isTrue);
+    });
+
+    test('showTextAndButtons and legacy contentTextRequired hide copy', () {
+      final mediaOnly =
+          PopupContent.tryParse({
+            'layout': 'modal',
+            'showTextAndButtons': false,
+            'mediaPlacement': 'background',
+            'image': {'url': 'https://cdn.example/a.png'},
+            'title': 'Hidden',
+            'buttons': [
+              {
+                'label': 'CTA',
+                'style': 'primary',
+                'action': {'type': 'dismiss'},
+              },
+            ],
+          })!;
+      expect(mediaOnly.resolveShowTextAndButtons(), isFalse);
+      expect(mediaOnly.isMediaOnlyTapTarget(), isTrue);
+
+      final legacy =
+          PopupContent.tryParse({
+            'layout': 'modal',
+            'contentTextRequired': false,
+            'mediaPlacement': 'background',
+            'image': {'url': 'https://cdn.example/a.png'},
+          })!;
+      expect(legacy.resolveShowTextAndButtons(), isFalse);
     });
 
     test('mediaPlacement defaults preserve legacy card-band creatives', () {

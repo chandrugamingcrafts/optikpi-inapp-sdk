@@ -52,6 +52,7 @@ public final class PopupEnums {
 
   public enum PopupFullscreenBackground {
     image,
+    video,
     color
   }
 
