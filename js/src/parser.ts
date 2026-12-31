@@ -1046,18 +1046,8 @@ function resolveExplicitMediaPlacement(
 
 /** Infers placement for rows saved before `mediaPlacement` / `webMediaPlacement` existed. */
 function inferLegacySharedMediaPlacement(content: PopupContent): PopupMediaPlacement {
-  if (content.layout === 'modal') {
-    if (
-      content.fullscreenBackground === 'image' ||
-      content.fullscreenBackground === 'video' ||
-      content.fullscreenBackground === 'color'
-    ) {
-      return 'background';
-    }
-    return 'modal';
-  }
   if (
-    content.layout === 'fullscreen' &&
+    (content.layout === 'fullscreen' || content.layout === 'modal') &&
     content.fullscreenBackground == null &&
     content.overlay == null
   ) {
@@ -1197,21 +1187,16 @@ export function usesDisplayedFullBleedBackgroundMedia(
   if (backgroundType === 'color') {
     return false;
   }
-  if (content.layout === 'fullscreen' && channel === 'mobile') {
+  if (channel === 'web') {
     return channelHasDeliverableBackgroundAsset(content, channel, backgroundType);
   }
-  const hasExplicitBackgroundType =
-    channel === 'web'
-      ? content.webFullscreenBackground != null
-      : content.fullscreenBackground != null;
-  if (hasExplicitBackgroundType) {
+  if (content.layout === 'fullscreen') {
     return channelHasDeliverableBackgroundAsset(content, channel, backgroundType);
   }
-  const hasMedia =
-    channel === 'web'
-      ? hasFullBleedBackgroundMedia(content)
-      : Boolean(content.image?.url || content.video?.url);
-  return hasMedia;
+  if (content.fullscreenBackground != null) {
+    return channelHasDeliverableBackgroundAsset(content, channel, backgroundType);
+  }
+  return Boolean(content.image?.url || content.video?.url);
 }
 
 /**

@@ -164,6 +164,37 @@ describe('web resolution & sample fixtures', () => {
     expect(resolved.showMedia).toBe(false);
   });
 
+  it('does not show full-bleed Web media when webVideoDisabled and only shared video exists', () => {
+    const webVideoOff = parsePopupContent({
+      version: 1,
+      layout: 'fullscreen',
+      size: 'lg',
+      mediaPlacement: 'background',
+      fullscreenBackground: 'video',
+      webVideoDisabled: true,
+      video: { url: 'https://cdn.example/mobile-only.mp4', loop: true },
+      title: 'No Web video'
+    })!;
+    expect(usesDisplayedFullBleedBackgroundMedia(webVideoOff, 'web')).toBe(false);
+    const resolved = resolveWebPopup(webVideoOff);
+    expect(resolved.showMedia).toBe(false);
+    expect(resolved.video).toBeUndefined();
+    expect(resolved.image).toBeUndefined();
+  });
+
+  it('infers background placement for legacy mobile modals with overlay and no placement flags', () => {
+    const legacyOverlayModal = parsePopupContent({
+      version: 1,
+      layout: 'modal',
+      size: 'md',
+      image: { url: 'https://cdn.example/hero.png' },
+      overlay: { mode: 'solid', color: '#000000' },
+      title: 'Legacy full-bleed modal'
+    })!;
+    expect(resolveMediaPlacement(legacyOverlayModal, 'mobile')).toBe('background');
+    expect(usesDisplayedFullBleedBackgroundMedia(legacyOverlayModal, 'mobile')).toBe(true);
+  });
+
   it('inherits shared video on Web for native IAB modals when Web fields configure media', () => {
     const nativeIabWebModal = parsePopupContent({
       version: 1,
