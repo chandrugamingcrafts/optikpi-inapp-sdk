@@ -209,6 +209,27 @@ public class MediaParsingTest {
   }
 
   @Test
+  public void undeliverableExplicitVideoBackgroundIsNotLegacyStacked() throws Exception {
+    PopupContent modalVideoBackgroundNoUrl =
+        PopupContent.tryParse(
+            new JSONObject(
+                """
+                {
+                  "layout": "modal",
+                  "size": "md",
+                  "mediaPlacement": "background",
+                  "fullscreenBackground": "video",
+                  "image": { "url": "https://cdn.example/still.png" },
+                  "overlay": { "mode": "solid", "color": "#000000" }
+                }
+                """));
+    assertNotNull(modalVideoBackgroundNoUrl);
+    assertFalse(modalVideoBackgroundNoUrl.usesLegacyStackedPopup());
+    assertFalse(modalVideoBackgroundNoUrl.usesDisplayedFullBleedBackgroundMedia());
+    assertTrue(modalVideoBackgroundNoUrl.hasMedia());
+  }
+
+  @Test
   public void effectiveFullscreenBackgroundWithoutStoredDefault() throws Exception {
     PopupContent withImage =
         PopupContent.tryParse(
