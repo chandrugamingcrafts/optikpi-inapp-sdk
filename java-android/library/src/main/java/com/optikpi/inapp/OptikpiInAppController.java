@@ -823,9 +823,7 @@ public final class OptikpiInAppController {
   }
 
   private void prefetchPopupStillImages(PopupContent content) {
-    for (String url : stillImagePrefetchUrls(content)) {
-      images.awaitLoad(url, IMAGE_WAIT_MS);
-    }
+    images.awaitLoads(stillImagePrefetchUrls(content), IMAGE_WAIT_MS);
   }
 
   private void showTestOnMain(PopupContent content) {

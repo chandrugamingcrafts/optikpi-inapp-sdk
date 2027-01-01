@@ -11,7 +11,10 @@ import android.os.Handler;
 import android.os.Looper;
 import android.widget.ImageView;
 import com.optikpi.inapp.InAppLog;
+import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 import java.util.WeakHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -356,6 +359,41 @@ public final class PopupImageLoader {
     } catch (Exception e) {
       InAppLog.log("image still loading after " + (timeoutMs / 1000) + " s: " + url);
       return null;
+    }
+  }
+
+  /**
+   * Starts every URL load, then waits under one overall budget so poster and fallback stills do
+   * not serialize network time.
+   */
+  public void awaitLoads(Collection<String> urls, long overallTimeoutMs) {
+    List<Future<Bitmap>> futures = new ArrayList<>();
+    for (String url : urls) {
+      if (url.startsWith("gradient:")) {
+        continue;
+      }
+      if (cache.get(url) != null) {
+        continue;
+      }
+      Future<Bitmap> future = load(url);
+      if (future != null) {
+        futures.add(future);
+      }
+    }
+    if (futures.isEmpty()) {
+      return;
+    }
+    long deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(overallTimeoutMs);
+    for (Future<Bitmap> future : futures) {
+      long remainingMs = TimeUnit.NANOSECONDS.toMillis(deadlineNanos - System.nanoTime());
+      if (remainingMs <= 0) {
+        break;
+      }
+      try {
+        future.get(remainingMs, TimeUnit.MILLISECONDS);
+      } catch (Exception e) {
+        InAppLog.log("image still loading after prefetch wait (" + (overallTimeoutMs / 1000) + " s)");
+      }
     }
   }
 }
