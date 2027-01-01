@@ -301,7 +301,10 @@ public final class PopupContent {
   }
 
   public String getEffectiveVideoPosterUrl() {
-    if (video != null && video.posterUrl != null && !video.posterUrl.isEmpty()) {
+    if (video != null
+        && video.posterUrl != null
+        && !video.posterUrl.isEmpty()
+        && !video.posterUrl.startsWith("gradient:")) {
       return video.posterUrl;
     }
     if (image != null && !image.isGradient()) {

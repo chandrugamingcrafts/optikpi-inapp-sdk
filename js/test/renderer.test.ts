@@ -120,6 +120,7 @@ describe('Modal renderer (Shadow DOM)', () => {
     expect(backingBeforeError).not.toBeNull();
     expect(backingBeforeError!.src).toBe(sampleModalVideo.image.url);
     expect(video!.poster).toBe(sampleModalVideo.image.url);
+    expect(handle.shadowRoot.querySelector('.optikpi-video-poster')).not.toBeNull();
     expect(video!.preload).toBe('auto');
     expect(video!.muted).toBe(true);
     expect(video!.loop).toBe(true);

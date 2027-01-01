@@ -105,6 +105,125 @@ function createCloseIconSvg(doc: Document): SVGSVGElement {
 
 type ImageTapAction = { type: 'url'; value: string; openInNewTab: boolean };
 
+function resolveVideoPosterUrl(
+  video: { posterUrl?: string },
+  stillImage?: { url: string }
+): string | undefined {
+  const explicit = video.posterUrl?.trim();
+  if (explicit && !explicit.startsWith('gradient:')) {
+    return explicit;
+  }
+  const still = stillImage?.url?.trim();
+  if (still && !still.startsWith('gradient:')) {
+    return still;
+  }
+  return undefined;
+}
+
+function bindVideoPosterReveal(videoEl: HTMLVideoElement, posterOverlay: HTMLElement | null): void {
+  if (!posterOverlay) {
+    return;
+  }
+  let removed = false;
+  const removePoster = () => {
+    if (removed || !posterOverlay.isConnected) {
+      return;
+    }
+    removed = true;
+    posterOverlay.remove();
+  };
+  videoEl.addEventListener('playing', () => {
+    if (videoEl.currentTime > 0) {
+      removePoster();
+    }
+  });
+  videoEl.addEventListener('timeupdate', () => {
+    if (videoEl.currentTime > 0) {
+      removePoster();
+    }
+  });
+  videoEl.addEventListener('loadeddata', () => {
+    if (videoEl.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && videoEl.currentTime > 0) {
+      removePoster();
+    }
+  });
+}
+
+/**
+ * Layers still (optional), autoplay video, and a poster image that stays on top until the first frame.
+ */
+function mountAutoplayVideo(
+  doc: Document,
+  mediaHost: HTMLElement,
+  video: NonNullable<ResolvedWebPopup['video']>,
+  stillImage: ResolvedWebPopup['image'],
+  attachTap: ((el: HTMLElement, mediaLabel?: string) => void) | undefined,
+  onVideoError: () => void,
+  onBackingLost?: () => void
+): void {
+  const posterUrl = resolveVideoPosterUrl(video, stillImage);
+  const stack = doc.createElement('div');
+  stack.className = 'optikpi-media-stack';
+  stack.setAttribute('data-testid', 'optikpi-media-stack');
+  mediaHost.appendChild(stack);
+
+  let backingAvailable = false;
+  if (stillImage?.url) {
+    backingAvailable = true;
+    const backingEl = createStillImageElement(doc, stillImage, () => {
+      backingAvailable = false;
+      onBackingLost?.();
+    });
+    backingEl.classList.add('optikpi-media-backing');
+    attachTap?.(backingEl, stillImage.alt);
+    stack.appendChild(backingEl);
+  }
+
+  const videoEl = doc.createElement('video');
+  videoEl.src = video.url;
+  if (posterUrl) {
+    videoEl.poster = posterUrl;
+  }
+  videoEl.preload = 'auto';
+  videoEl.autoplay = true;
+  videoEl.muted = true;
+  videoEl.loop = video.loop;
+  videoEl.playsInline = true;
+  videoEl.setAttribute('autoplay', '');
+  videoEl.setAttribute('muted', '');
+  if (video.loop) {
+    videoEl.setAttribute('loop', '');
+  }
+  videoEl.setAttribute('playsinline', '');
+  videoEl.setAttribute('data-testid', 'optikpi-video');
+  videoEl.className = 'optikpi-media optikpi-media-video';
+  attachTap?.(videoEl, stillImage?.alt);
+
+  let posterOverlay: HTMLElement | null = null;
+  if (posterUrl) {
+    posterOverlay = createStillImageElement(doc, { url: posterUrl, alt: stillImage?.alt ?? '' });
+    posterOverlay.classList.add('optikpi-video-poster');
+    attachTap?.(posterOverlay, stillImage?.alt);
+  }
+
+  videoEl.addEventListener('error', () => {
+    if (!videoEl.isConnected) {
+      return;
+    }
+    videoEl.remove();
+    posterOverlay?.remove();
+    if (!backingAvailable) {
+      onVideoError();
+    }
+  });
+
+  bindVideoPosterReveal(videoEl, posterOverlay);
+  stack.appendChild(videoEl);
+  if (posterOverlay) {
+    stack.appendChild(posterOverlay);
+  }
+}
+
 /**
  * Appends cover image or video (with optional still backing) inside `mediaHost`.
  */
@@ -116,58 +235,27 @@ function appendCoverMediaToHost(
   onNoMedia: () => void
 ): void {
   if (popup.video?.url) {
-    const stillImage = popup.image;
-    const posterUrl = popup.video.posterUrl?.trim() || stillImage?.url?.trim() || undefined;
-
     let videoFailed = false;
-    let backingImageAvailable = false;
-    let videoParent: HTMLElement = mediaHost;
-
-    if (stillImage?.url) {
-      const stack = doc.createElement('div');
-      stack.className = 'optikpi-media-stack';
-      stack.setAttribute('data-testid', 'optikpi-media-stack');
-      backingImageAvailable = true;
-      const backingEl = createStillImageElement(doc, stillImage, () => {
+    let backingImageAvailable = Boolean(popup.image?.url);
+    mountAutoplayVideo(
+      doc,
+      mediaHost,
+      popup.video,
+      popup.image,
+      attachTap,
+      () => {
+        videoFailed = true;
+        if (!backingImageAvailable) {
+          onNoMedia();
+        }
+      },
+      () => {
         backingImageAvailable = false;
-        if (videoFailed) onNoMedia();
-      });
-      attachTap(backingEl, stillImage.alt);
-      stack.appendChild(backingEl);
-      mediaHost.appendChild(stack);
-      videoParent = stack;
-    }
-
-    const videoEl = doc.createElement('video');
-    videoEl.src = popup.video.url;
-    if (posterUrl) {
-      videoEl.poster = posterUrl;
-    }
-    videoEl.preload = 'auto';
-    videoEl.autoplay = true;
-    videoEl.muted = true;
-    videoEl.loop = popup.video.loop;
-    videoEl.playsInline = true;
-    videoEl.setAttribute('autoplay', '');
-    videoEl.setAttribute('muted', '');
-    if (popup.video.loop) {
-      videoEl.setAttribute('loop', '');
-    }
-    videoEl.setAttribute('playsinline', '');
-    videoEl.setAttribute('data-testid', 'optikpi-video');
-    videoEl.className = 'optikpi-media';
-    attachTap(videoEl, stillImage?.alt);
-
-    videoEl.addEventListener('error', () => {
-      if (!videoEl.isConnected) return;
-      videoFailed = true;
-      videoEl.remove();
-      if (!backingImageAvailable) {
-        onNoMedia();
+        if (videoFailed) {
+          onNoMedia();
+        }
       }
-    });
-
-    videoParent.appendChild(videoEl);
+    );
     return;
   }
 
@@ -361,6 +449,17 @@ const SHADOW_STYLES = `
   object-position: center;
   display: block;
 }
+.optikpi-media-backing {
+  z-index: 0;
+}
+.optikpi-media-video {
+  z-index: 1;
+  background: transparent;
+}
+.optikpi-video-poster {
+  z-index: 2;
+  pointer-events: auto;
+}
 .optikpi-media-tappable {
   cursor: pointer;
 }
@@ -550,34 +649,7 @@ export function renderImageOnlyPopup(
   };
 
   if (popup.video?.url) {
-    const stillImage = popup.image;
-    const posterUrl = popup.video.posterUrl?.trim() || stillImage?.url?.trim() || undefined;
-    let mediaHost: HTMLElement = modal;
-    if (stillImage?.url) {
-      const stack = doc.createElement('div');
-      stack.className = 'optikpi-media-stack';
-      const backingEl = createStillImageElement(doc, stillImage);
-      attachTap(backingEl, stillImage.alt);
-      stack.appendChild(backingEl);
-      modal.appendChild(stack);
-      mediaHost = stack;
-    }
-    const videoEl = doc.createElement('video');
-    videoEl.src = popup.video.url;
-    if (posterUrl) videoEl.poster = posterUrl;
-    videoEl.preload = 'auto';
-    videoEl.autoplay = true;
-    videoEl.muted = true;
-    videoEl.loop = popup.video.loop;
-    videoEl.playsInline = true;
-    videoEl.className = 'optikpi-media';
-    videoEl.setAttribute('data-testid', 'optikpi-video');
-    attachTap(videoEl, stillImage?.alt);
-    videoEl.addEventListener('error', () => {
-      if (!videoEl.isConnected) return;
-      videoEl.remove();
-    });
-    mediaHost.appendChild(videoEl);
+    mountAutoplayVideo(doc, modal, popup.video, popup.image, attachTap, () => undefined);
   } else if (popup.image?.url) {
     const imgEl = createStillImageElement(doc, popup.image);
     attachTap(imgEl, popup.image.alt);

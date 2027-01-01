@@ -30,6 +30,7 @@ class PopupImageView extends StatelessWidget {
     this.images,
     required this.placeholder,
     this.transparentPlaceholder = false,
+    this.transparentPlaceholderWhileLoading = false,
   });
 
   final PopupImage image;
@@ -40,6 +41,9 @@ class PopupImageView extends StatelessWidget {
 
   /// When true, renders nothing while loading or on error so an underlying fallback stays visible.
   final bool transparentPlaceholder;
+
+  /// When true, shows no tinted placeholder while bytes load (poster under an in-flight video).
+  final bool transparentPlaceholderWhileLoading;
 
   @override
   Widget build(BuildContext context) {
@@ -62,7 +66,14 @@ class PopupImageView extends StatelessWidget {
   }
 
   Widget _bitmap() {
-    final Widget empty =
+    final Widget loadingEmpty =
+        transparentPlaceholder || transparentPlaceholderWhileLoading
+            ? const SizedBox.shrink()
+            : ColoredBox(
+              color: placeholder.withValues(alpha: 0.08),
+              child: const SizedBox.expand(),
+            );
+    final Widget errorEmpty =
         transparentPlaceholder
             ? const SizedBox.shrink()
             : ColoredBox(
@@ -71,16 +82,26 @@ class PopupImageView extends StatelessWidget {
             );
     Widget draw(Uint8List? bytes) =>
         bytes == null
-            ? empty
+            ? loadingEmpty
             : Image.memory(
               bytes,
               fit: BoxFit.cover,
               gaplessPlayback: true,
-              errorBuilder: (_, __, ___) => empty,
+              errorBuilder: (_, __, ___) => errorEmpty,
             );
     final cache = images;
     if (cache == null) {
-      return Image.network(image.url, fit: BoxFit.cover, errorBuilder: (_, __, ___) => empty);
+      return Image.network(
+        image.url,
+        fit: BoxFit.cover,
+        gaplessPlayback: true,
+        errorBuilder: (_, __, ___) => errorEmpty,
+        loadingBuilder:
+            transparentPlaceholderWhileLoading
+                ? (context, child, progress) =>
+                    progress == null ? child : loadingEmpty
+                : null,
+      );
     }
     final ready = cache.peek(image.url);
     if (ready != null) return SizedBox.expand(child: draw(ready));
@@ -329,9 +350,10 @@ class _PopupVideoPlayerState extends State<PopupVideoPlayer> with WidgetsBinding
     }
     if (hasPoster) {
       return PopupImageView(
-        image: PopupImage(url: url),
+        image: PopupImage(url: url, alt: fallback?.alt ?? ''),
         images: widget.images,
         placeholder: widget.placeholder,
+        transparentPlaceholderWhileLoading: true,
       );
     }
     if (fallback != null) {

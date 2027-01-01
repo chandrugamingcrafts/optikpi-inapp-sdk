@@ -33,6 +33,8 @@ public final class PopupVideoPlayerView extends FrameLayout {
     surface = new PlayerView(context);
     surface.setUseController(false);
     surface.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_ZOOM);
+    surface.setShutterBackgroundColor(android.graphics.Color.TRANSPARENT);
+    surface.setKeepContentOnPlayerReset(true);
     surface.setLayoutParams(
         new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
     addView(surface);

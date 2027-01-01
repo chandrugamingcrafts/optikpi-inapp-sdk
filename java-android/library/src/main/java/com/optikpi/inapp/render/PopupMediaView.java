@@ -39,13 +39,18 @@ public final class PopupMediaView extends FrameLayout {
     }
     maybeStartVideo();
     addView(imageView, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+    imageView.setZ(1f);
     bindImage(initialStill());
   }
 
   @Nullable
   private PopupImage initialStill() {
-    if (video != null && video.posterUrl != null && !video.posterUrl.isEmpty()) {
-      return new PopupImage(video.posterUrl, null, null, null);
+    if (video != null
+        && video.posterUrl != null
+        && !video.posterUrl.isEmpty()
+        && !video.posterUrl.startsWith("gradient:")) {
+      String alt = image != null && image.alt != null ? image.alt : "";
+      return new PopupImage(video.posterUrl, alt, null, null);
     }
     return image;
   }
@@ -86,7 +91,9 @@ public final class PopupMediaView extends FrameLayout {
                 imageView.setVisibility(GONE);
               }
             });
+    playerView.setZ(0f);
     addView(playerView, 0, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+    imageView.bringToFront();
   }
 
   public View getImageView() {
