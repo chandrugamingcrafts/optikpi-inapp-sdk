@@ -20,6 +20,7 @@ public final class PopupMediaView extends FrameLayout {
   private boolean videoFailed;
   private PopupVideoPlayerView playerView;
   private final ImageView imageView;
+  @Nullable private Runnable hidePosterAfterFirstFrame;
 
   public PopupMediaView(
       Context context,
@@ -83,6 +84,10 @@ public final class PopupMediaView extends FrameLayout {
               @Override
               public void onError() {
                 videoFailed = true;
+                if (hidePosterAfterFirstFrame != null) {
+                  removeCallbacks(hidePosterAfterFirstFrame);
+                  hidePosterAfterFirstFrame = null;
+                }
                 if (playerView != null) {
                   removeView(playerView);
                   playerView = null;
@@ -95,7 +100,13 @@ public final class PopupMediaView extends FrameLayout {
 
               @Override
               public void onFirstFrame() {
-                postDelayed(() -> imageView.setVisibility(GONE), 100);
+                hidePosterAfterFirstFrame =
+                    () -> {
+                      if (!videoFailed) {
+                        imageView.setVisibility(GONE);
+                      }
+                    };
+                postDelayed(hidePosterAfterFirstFrame, 100);
               }
             });
     playerView.setZ(0f);
@@ -105,5 +116,14 @@ public final class PopupMediaView extends FrameLayout {
 
   public View getImageView() {
     return imageView;
+  }
+
+  @Override
+  protected void onDetachedFromWindow() {
+    if (hidePosterAfterFirstFrame != null) {
+      removeCallbacks(hidePosterAfterFirstFrame);
+      hidePosterAfterFirstFrame = null;
+    }
+    super.onDetachedFromWindow();
   }
 }

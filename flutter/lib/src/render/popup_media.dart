@@ -553,9 +553,6 @@ class _PopupMediaViewState extends State<PopupMediaView> {
     if (video != null && !_hasVideoError) {
       final posterUrl = _posterUrl;
       final fallbackStill = widget.image;
-      final stillDistinctFromPoster =
-          fallbackStill != null &&
-          (posterUrl == null || fallbackStill.url != posterUrl);
       final builder = widget.videoBuilder;
       final child =
           builder != null
@@ -563,7 +560,8 @@ class _PopupMediaViewState extends State<PopupMediaView> {
               : PopupVideoPlayer(
                 video: video,
                 posterUrl: posterUrl,
-                fallbackImage: stillDistinctFromPoster ? fallbackStill : null,
+                // Always pass image metadata for alt/poster semantics; [_poster] skips duplicate URLs.
+                fallbackImage: fallbackStill,
                 images: widget.images,
                 placeholder: widget.placeholder,
                 onError: _handleVideoError,

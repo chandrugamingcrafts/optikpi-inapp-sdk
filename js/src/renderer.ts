@@ -138,7 +138,15 @@ function bindVideoPosterReveal(videoEl: HTMLVideoElement, posterOverlay: HTMLEle
       }
     }, 100);
   };
+  const isShortClip = () => {
+    const duration = videoEl.duration;
+    return Number.isFinite(duration) && duration > 0 && duration < MIN_VIDEO_REVEAL_SEC;
+  };
   const maybeRevealFromPlayhead = () => {
+    if (isShortClip()) {
+      reveal();
+      return;
+    }
     if (videoEl.currentTime >= MIN_VIDEO_REVEAL_SEC) {
       reveal();
     }
@@ -151,25 +159,21 @@ function bindVideoPosterReveal(videoEl: HTMLVideoElement, posterOverlay: HTMLEle
     const waitForPaintedFrame = () => {
       if (revealed) return;
       requestFrame(() => {
-        maybeRevealFromPlayhead();
-        if (!revealed) {
-          waitForPaintedFrame();
-        }
+        reveal();
       });
     };
     videoEl.addEventListener('playing', () => {
-      if (videoEl.currentTime > 0) {
-        waitForPaintedFrame();
-      }
+      waitForPaintedFrame();
     });
   }
+  videoEl.addEventListener('loadedmetadata', maybeRevealFromPlayhead);
   videoEl.addEventListener('playing', maybeRevealFromPlayhead);
   videoEl.addEventListener('timeupdate', maybeRevealFromPlayhead);
 }
 
 function preloadStillImage(win: Window, url: string, timeoutMs: number): Promise<void> {
   return new Promise((resolve) => {
-    const img = new win.Image();
+    const img = win.document.createElement('img');
     let settled = false;
     const done = () => {
       if (settled) {
