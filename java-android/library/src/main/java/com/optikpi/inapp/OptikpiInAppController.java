@@ -76,6 +76,8 @@ public final class OptikpiInAppController {
   private volatile boolean inForeground = false;
   private Runnable flushTimer;
   private int testCount;
+  /** Bumped on every {@link #showTest}; stale prefetch completions must not replace a newer preview. */
+  private volatile int testPreviewGeneration;
 
   private volatile String route;
   private volatile int visit;
@@ -780,14 +782,15 @@ public final class OptikpiInAppController {
   }
 
   public void showTest(PopupContent content) {
+    final int requestGeneration = ++testPreviewGeneration;
     if (stillImagePrefetchUrls(content).isEmpty()) {
-      runOnMain(() -> showTestOnMain(content));
+      runOnMain(() -> showTestOnMainIfCurrent(requestGeneration, content));
       return;
     }
     workers.execute(
         () -> {
           prefetchPopupStillImages(content);
-          runOnMain(() -> showTestOnMain(content));
+          runOnMain(() -> showTestOnMainIfCurrent(requestGeneration, content));
         });
   }
 
@@ -824,6 +827,14 @@ public final class OptikpiInAppController {
 
   private void prefetchPopupStillImages(PopupContent content) {
     images.awaitLoads(stillImagePrefetchUrls(content), IMAGE_WAIT_MS);
+  }
+
+  private void showTestOnMainIfCurrent(int requestGeneration, PopupContent content) {
+    if (requestGeneration != testPreviewGeneration) {
+      InAppLog.log("drop stale showTest preview");
+      return;
+    }
+    showTestOnMain(content);
   }
 
   private void showTestOnMain(PopupContent content) {
