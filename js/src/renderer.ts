@@ -142,11 +142,6 @@ function bindVideoPosterReveal(videoEl: HTMLVideoElement, posterOverlay: HTMLEle
       removePoster();
     }
   });
-  videoEl.addEventListener('loadeddata', () => {
-    if (videoEl.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && videoEl.currentTime > 0) {
-      removePoster();
-    }
-  });
 }
 
 /**
@@ -212,9 +207,7 @@ function mountAutoplayVideo(
     }
     videoEl.remove();
     posterOverlay?.remove();
-    if (!backingAvailable) {
-      onVideoError();
-    }
+    onVideoError();
   });
 
   bindVideoPosterReveal(videoEl, posterOverlay);
@@ -439,6 +432,8 @@ const SHADOW_STYLES = `
 .optikpi-media-stack {
   position: absolute;
   inset: 0;
+  z-index: 0;
+  isolation: isolate;
 }
 .optikpi-media {
   position: absolute;
@@ -471,6 +466,7 @@ const SHADOW_STYLES = `
   position: absolute;
   inset: 0;
   pointer-events: none;
+  z-index: 1;
 }
 .optikpi-close {
   position: absolute;
