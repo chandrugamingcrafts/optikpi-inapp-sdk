@@ -865,9 +865,10 @@ export class OptikpiInAppController {
 
   private releaseClaimAndMaybeDeferPopup(popup: InAppPopup, context: RequestContext): void {
     this.shownStore.releaseShown(popup.id);
-    if (!this.activeModal) {
-      this.pendingPopup = { popup, context };
+    if (this.isPresentOwnerStale(context)) {
+      return;
     }
+    this.pendingPopup = { popup, context };
   }
 
   private async presentPopup(popup: InAppPopup, context: RequestContext): Promise<void> {
@@ -898,8 +899,11 @@ export class OptikpiInAppController {
       return;
     }
     if (this.doc.visibilityState !== 'visible' || this.activeModal) {
-      if (!this.activeModal) {
-        this.pendingPopup = { popup, context };
+      this.pendingPopup = { popup, context };
+      if (this.activeModal) {
+        logDebug(`popup ${popup.id} deferred; another modal opened during prefetch`);
+      } else {
+        logDebug('deferred popup; document not visible after prefetch');
       }
       return;
     }
