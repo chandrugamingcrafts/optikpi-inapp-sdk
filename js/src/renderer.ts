@@ -120,28 +120,85 @@ function resolveVideoPosterUrl(
   return undefined;
 }
 
+const STILL_IMAGE_PREFETCH_MS = 8000;
+
 function bindVideoPosterReveal(videoEl: HTMLVideoElement, posterOverlay: HTMLElement | null): void {
-  if (!posterOverlay) {
-    return;
-  }
-  let removed = false;
-  const removePoster = () => {
-    if (removed || !posterOverlay.isConnected) {
+  let revealed = false;
+  const reveal = () => {
+    if (revealed) {
       return;
     }
-    removed = true;
-    posterOverlay.remove();
+    revealed = true;
+    videoEl.classList.add('optikpi-media-video--playing');
+    if (posterOverlay?.isConnected) {
+      posterOverlay.remove();
+    }
   };
   videoEl.addEventListener('playing', () => {
     if (videoEl.currentTime > 0) {
-      removePoster();
+      reveal();
     }
   });
   videoEl.addEventListener('timeupdate', () => {
     if (videoEl.currentTime > 0) {
-      removePoster();
+      reveal();
     }
   });
+}
+
+function preloadStillImage(win: Window, url: string, timeoutMs: number): Promise<void> {
+  return new Promise((resolve) => {
+    const img = new win.Image();
+    let settled = false;
+    const done = () => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      resolve();
+    };
+    const timer = win.setTimeout(done, timeoutMs);
+    img.onload = () => {
+      win.clearTimeout(timer);
+      done();
+    };
+    img.onerror = () => {
+      win.clearTimeout(timer);
+      done();
+    };
+    img.src = url;
+  });
+}
+
+/** Poster and still URLs to preload before showing (mirrors Flutter `_prefetchPopupStillImages`). */
+export function collectResolvedWebPopupStillImageUrls(popup: ResolvedWebPopup): string[] {
+  if (!popup.showMedia) {
+    return [];
+  }
+  const urls = new Set<string>();
+  if (popup.video?.url) {
+    const poster = resolveVideoPosterUrl(popup.video, popup.image);
+    if (poster) {
+      urls.add(poster);
+    }
+  }
+  const still = popup.image?.url?.trim();
+  if (still && !still.startsWith('gradient:')) {
+    urls.add(still);
+  }
+  return [...urls];
+}
+
+export function prefetchResolvedWebPopupStillImages(
+  popup: ResolvedWebPopup,
+  win: Window = globalThis.window,
+  timeoutMs = STILL_IMAGE_PREFETCH_MS
+): Promise<void> {
+  const urls = collectResolvedWebPopupStillImageUrls(popup);
+  if (urls.length === 0) {
+    return Promise.resolve();
+  }
+  return Promise.all(urls.map((url) => preloadStillImage(win, url, timeoutMs))).then(() => undefined);
 }
 
 /**
@@ -450,6 +507,10 @@ const SHADOW_STYLES = `
 .optikpi-media-video {
   z-index: 1;
   background: transparent;
+  opacity: 0;
+}
+.optikpi-media-video.optikpi-media-video--playing {
+  opacity: 1;
 }
 .optikpi-video-poster {
   z-index: 2;

@@ -2,7 +2,7 @@ import { clampNextCheckAfterSec, DEFAULT_NEXT_CHECK_SEC, PopupClient, PopupHttpE
 import { logDebug, logWarn, setDebugEnabled } from './log';
 import { parsePopupContent, resolveWebPopup } from './parser';
 import { readPlayerTokenClaims } from './playerToken';
-import { renderWebPopup, type ModalHandle } from './renderer';
+import { prefetchResolvedWebPopupStillImages, renderWebPopup, type ModalHandle } from './renderer';
 import { EventQueue, ShownStore, type StorageAdapter } from './storage';
 import { isAllowedNavigationUrl } from './urlSafety';
 import type {
@@ -563,6 +563,7 @@ export class OptikpiInAppController {
     logDebug(
       `showTest: web layout=${resolved.layout} size=${resolved.size} showMedia=${resolved.showMedia} buttons=${resolved.buttons.length}`
     );
+    void prefetchResolvedWebPopupStillImages(resolved, this.win);
     const handle = renderWebPopup(
       resolved,
       {
@@ -828,7 +829,7 @@ export class OptikpiInAppController {
         return;
       }
 
-      this.presentPopup(candidate, currentContext);
+      await this.presentPopup(candidate, currentContext);
     } catch (error) {
       if (error instanceof PopupHttpError && error.isAuthFailure) {
         // Stale response bodies are dropped by generation, but auth refusal still
@@ -856,7 +857,7 @@ export class OptikpiInAppController {
     return eligible[0] ?? null;
   }
 
-  private presentPopup(popup: InAppPopup, context: RequestContext): void {
+  private async presentPopup(popup: InAppPopup, context: RequestContext): Promise<void> {
     // Keep the open interaction; defer the newly fetched popup until it finishes.
     if (this.activeModal) {
       this.pendingPopup = { popup, context };
@@ -892,6 +893,15 @@ export class OptikpiInAppController {
     }
 
     const resolved = resolveWebPopup(popup.content);
+    await prefetchResolvedWebPopupStillImages(resolved, this.win);
+
+    if (this.doc.visibilityState !== 'visible' || this.activeModal) {
+      this.shownStore.releaseShown(popup.id);
+      if (!this.activeModal) {
+        this.pendingPopup = { popup, context };
+      }
+      return;
+    }
 
     const handle = renderWebPopup(
       resolved,
@@ -985,7 +995,7 @@ export class OptikpiInAppController {
     if (pending.popup.expiresAt && pending.popup.expiresAt.getTime() <= this.now()) return;
 
     const flushContext = this.activeContextForOwner(pending.context) ?? pending.context;
-    this.presentPopup(pending.popup, flushContext);
+    void this.presentPopup(pending.popup, flushContext);
   }
 
   private pauseAuthentication(message?: string): void {

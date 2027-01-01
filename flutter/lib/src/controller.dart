@@ -380,6 +380,28 @@ class OptikpiInAppController with WidgetsBindingObserver {
 
   // ---- showing --------------------------------------------------------------------------------
 
+  Future<void> _prefetchPopupStillImages(PopupContent content) async {
+    final urls = <String>{};
+    final poster = content.effectiveVideoPosterUrl;
+    if (poster != null) {
+      urls.add(poster);
+    }
+    if (content.drawsImage() && content.image != null && !content.image!.isGradient) {
+      urls.add(content.image!.url);
+    }
+    for (final url in urls) {
+      await images
+          .load(url)
+          .timeout(
+            imageWait,
+            onTimeout: () {
+              inAppLog('image still loading after ${imageWait.inSeconds} s: $url');
+              return null;
+            },
+          );
+    }
+  }
+
   void _showMoment() {
     final session = _session;
     if (session == null) return;
@@ -406,19 +428,8 @@ class OptikpiInAppController with WidgetsBindingObserver {
         blockedRoutes: session.blockedRoutes,
         now: _clock(),
       );
-      final image = next?.content.image;
-      if (image != null && !image.isGradient) {
-        // Bounded here too: while this waits no other pop-up can show, so a load that never
-        // ends must not hold the queue. The pop-up then shows and its view loads the image.
-        await images
-            .load(image.url)
-            .timeout(
-              imageWait,
-              onTimeout: () {
-                inAppLog('image still loading after ${imageWait.inSeconds} s: ${image.url}');
-                return null;
-              },
-            );
+      if (next != null) {
+        await _prefetchPopupStillImages(next.content);
       }
     } catch (error) {
       // Silent by contract (storage failed); the next show moment tries again.
@@ -456,6 +467,7 @@ class OptikpiInAppController with WidgetsBindingObserver {
     PopupDeepLinkHandler? onDeepLink,
     PopupCustomActionHandler? onCustomAction,
   }) {
+    unawaited(_prefetchPopupStillImages(content));
     _testCount++;
     final popup = InAppPopup(
       id: 'test-$_testCount',

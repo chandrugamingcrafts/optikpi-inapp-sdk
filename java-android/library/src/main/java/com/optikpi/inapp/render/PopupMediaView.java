@@ -45,12 +45,19 @@ public final class PopupMediaView extends FrameLayout {
 
   @Nullable
   private PopupImage initialStill() {
-    if (video != null
-        && video.posterUrl != null
-        && !video.posterUrl.isEmpty()
-        && !video.posterUrl.startsWith("gradient:")) {
-      String alt = image != null && image.alt != null ? image.alt : "";
-      return new PopupImage(video.posterUrl, alt, null, null);
+    if (video != null) {
+      String poster = null;
+      if (video.posterUrl != null
+          && !video.posterUrl.isEmpty()
+          && !video.posterUrl.startsWith("gradient:")) {
+        poster = video.posterUrl;
+      } else if (image != null && !image.isGradient()) {
+        poster = image.url;
+      }
+      if (poster != null) {
+        String alt = image != null && image.alt != null ? image.alt : "";
+        return new PopupImage(poster, alt, null, null);
+      }
     }
     return image;
   }

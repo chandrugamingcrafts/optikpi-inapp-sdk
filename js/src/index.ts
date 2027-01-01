@@ -31,7 +31,13 @@ export { isAllowedNavigationUrl } from './urlSafety';
 export { clampNextCheckAfterSec, PopupClient, PopupHttpError } from './client';
 export { EventQueue, ShownStore, createSafeStorage, queueStorageIsDurable } from './storage';
 export type { StorageAdapter, EventQueueOptions, ShownClaimResult } from './storage';
-export { renderImageOnlyPopup, renderModalPopup, renderWebPopup } from './renderer';
+export {
+  collectResolvedWebPopupStillImageUrls,
+  prefetchResolvedWebPopupStillImages,
+  renderImageOnlyPopup,
+  renderModalPopup,
+  renderWebPopup
+} from './renderer';
 export type { ModalHandle, ModalRenderCallbacks } from './renderer';
 export { SDK_HEADER_VALUE, SDK_VERSION } from './version';
 

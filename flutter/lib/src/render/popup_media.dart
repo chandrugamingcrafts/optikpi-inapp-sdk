@@ -353,7 +353,6 @@ class _PopupVideoPlayerState extends State<PopupVideoPlayer> with WidgetsBinding
         image: PopupImage(url: url, alt: fallback?.alt ?? ''),
         images: widget.images,
         placeholder: widget.placeholder,
-        transparentPlaceholderWhileLoading: true,
       );
     }
     if (fallback != null) {
@@ -387,7 +386,13 @@ class _PopupVideoPlayerState extends State<PopupVideoPlayer> with WidgetsBinding
     );
     if (!_hasFirstFrame) {
       return _withFallbackImageSemantics(
-        Stack(fit: StackFit.expand, children: [videoWidget, _poster()]),
+        Stack(
+          fit: StackFit.expand,
+          children: [
+            Opacity(opacity: 0, child: videoWidget),
+            _poster(),
+          ],
+        ),
       );
     }
     return _withFallbackImageSemantics(videoWidget);

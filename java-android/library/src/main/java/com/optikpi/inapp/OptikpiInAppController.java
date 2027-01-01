@@ -780,7 +780,15 @@ public final class OptikpiInAppController {
   }
 
   public void showTest(PopupContent content) {
-    runOnMain(() -> showTestOnMain(content));
+    if (stillImagePrefetchUrls(content).isEmpty()) {
+      runOnMain(() -> showTestOnMain(content));
+      return;
+    }
+    workers.execute(
+        () -> {
+          prefetchPopupStillImages(content);
+          runOnMain(() -> showTestOnMain(content));
+        });
   }
 
   static String imagePrefetchUrl(PopupContent content) {
@@ -797,20 +805,26 @@ public final class OptikpiInAppController {
   }
 
   private void prefetchPopupImages(InAppPopup popup) {
-    PopupContent content = popup.content;
-    String waitUrl = imagePrefetchUrl(content);
+    prefetchPopupStillImages(popup.content);
+  }
+
+  private static java.util.LinkedHashSet<String> stillImagePrefetchUrls(PopupContent content) {
+    java.util.LinkedHashSet<String> urls = new java.util.LinkedHashSet<>();
     if (content.rendersVideoMedia()) {
       String poster = content.getEffectiveVideoPosterUrl();
-      if (content.image != null
-          && !content.image.isGradient()
-          && poster != null
-          && !poster.startsWith("gradient:")
-          && !poster.equals(content.image.url)) {
-        images.load(content.image.url);
+      if (poster != null && !poster.startsWith("gradient:")) {
+        urls.add(poster);
       }
     }
-    if (waitUrl != null) {
-      images.awaitLoad(waitUrl, IMAGE_WAIT_MS);
+    if (content.drawsImage() && content.image != null && !content.image.isGradient()) {
+      urls.add(content.image.url);
+    }
+    return urls;
+  }
+
+  private void prefetchPopupStillImages(PopupContent content) {
+    for (String url : stillImagePrefetchUrls(content)) {
+      images.awaitLoad(url, IMAGE_WAIT_MS);
     }
   }
 

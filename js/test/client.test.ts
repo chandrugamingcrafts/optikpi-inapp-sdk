@@ -3214,6 +3214,8 @@ describe('PopupClient & fetch lifecycle', () => {
       .shadowRoot!.querySelector<HTMLButtonElement>('[data-testid="optikpi-button-0"]')!
       .click();
 
+    await flushPaintFrames();
+
     const secondTitle = document
       .querySelector('[data-optikpi-inapp-host]')!
       .shadowRoot!.querySelector('[data-testid="optikpi-title"]')!.textContent;
