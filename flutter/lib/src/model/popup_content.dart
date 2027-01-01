@@ -749,7 +749,7 @@ class PopupContent {
     return (image: image, video: backgroundVideo);
   }
 
-  /// Clears a stale `fullscreenBackground: color` on modals that still deliver full-bleed media.
+  /// Honors `fullscreenBackground` from the editor, including `color` when media objects remain in the payload but must not display.
   static PopupFullscreenBackground? normalizeFullscreenBackgroundForDelivery(
     PopupLayout layout,
     PopupFullscreenBackground? explicit,
@@ -758,11 +758,7 @@ class PopupContent {
     PopupImage? image,
     PopupVideo? video,
   ) {
-    if (layout != PopupLayout.modal) return explicit;
-    final hasChannelMedia = image != null || video != null;
-    if (!hasChannelMedia || explicit != PopupFullscreenBackground.color) return explicit;
-    if (placement != PopupMediaPlacement.background && overlay == null) return explicit;
-    return null;
+    return explicit;
   }
 
   /// Whether the overlay will build video playback for this payload (matches Java/Android).
@@ -782,22 +778,23 @@ class PopupContent {
 
   /// Whether a still image layer may draw for this payload (matches Java/Android `drawsImage`).
   bool drawsImage() {
-    if (image == null) return false;
     switch (layout) {
       case PopupLayout.modal:
       case PopupLayout.fullscreen:
         if (size == PopupSize.iab_300x250) return false;
         if (usesDisplayedFullBleedBackgroundMedia()) {
-          return resolveChannelFullBleedCoverMedia().image != null;
+          final cover = resolveChannelFullBleedCoverMedia();
+          if (cover.image != null) return true;
+          return rendersVideoMedia() && effectiveVideoPosterUrl != null;
         }
-        if (usesLegacyStackedPopup() && hasMedia) return true;
+        if (usesLegacyStackedPopup() && hasMedia) return image != null;
         return false;
       case PopupLayout.bottomSheet:
-        return size != PopupSize.sm;
+        return image != null && size != PopupSize.sm;
       case PopupLayout.toast:
-        return size == PopupSize.md;
+        return image != null && size == PopupSize.md;
       default:
-        return true;
+        return image != null;
     }
   }
 

@@ -168,7 +168,7 @@ void main() {
     expect(receivedVideo?.loop, isTrue);
     expect(receivedVideo?.muted, isTrue);
     expect(receivedPoster, content.effectiveVideoPosterUrl);
-    expect(find.byKey(PopupKeys.video), findsOneWidget);
+    expect(find.byKey(PopupKeys.videoPlayer(content.video!.url)), findsOneWidget);
     expect(find.byKey(const ValueKey('fake_video')), findsOneWidget);
     expect(find.byKey(PopupKeys.mediaOverlay), findsOneWidget);
     expect(find.byType(Image), findsNothing);
@@ -176,7 +176,7 @@ void main() {
     // Simulate playback error -> switches to fallback still image.
     triggerError!();
     await tester.pump();
-    expect(find.byKey(PopupKeys.video), findsNothing);
+    expect(find.byKey(PopupKeys.videoPlayer(content.video!.url)), findsNothing);
     expect(find.byType(PopupImageView), findsOneWidget);
     expect(find.byType(Image), findsOneWidget);
 
@@ -456,14 +456,14 @@ void main() {
     expect(find.byType(PopupImageView), findsOneWidget);
     expect(errors, 0);
 
-    // First frame arrives (playing, not buffering, position > 0): poster is removed.
+    // First frame arrives (playing, not buffering, playhead past reveal threshold).
     fakeController.emitFirstFrame();
     await tester.pump();
     expect(find.byType(PopupImageView), findsNothing);
     expect(errors, 0);
 
     // Advance past startupTimeout: timer was cancelled, so no error fires.
-    await tester.pump(const Duration(seconds: 6));
+    await tester.pump(const Duration(seconds: 13));
     expect(errors, 0);
 
     // Second instance that stalls at position 0 triggers onError after startupTimeout.
@@ -490,7 +490,7 @@ void main() {
     expect(find.byType(PopupImageView), findsOneWidget);
     expect(timeoutErrors, 0);
 
-    await tester.pump(const Duration(seconds: 5));
+    await tester.pump(const Duration(seconds: 11));
     await tester.pump();
     expect(timeoutErrors, 1);
     expect(stalledController.disposed, isTrue);
@@ -528,7 +528,7 @@ void main() {
     await tester.pump();
     expect(find.byType(PopupImageView), findsNothing);
 
-    await tester.pump(const Duration(seconds: 6));
+    await tester.pump(const Duration(seconds: 13));
     expect(shortClipErrors, 0);
   });
 
@@ -749,6 +749,32 @@ void main() {
     expect(find.byKey(PopupKeys.mediaOverlay), findsOneWidget);
   });
 
+  testWidgets('modal fullscreenBackground color paints theme only despite video in payload', (
+    tester,
+  ) async {
+    final content =
+        PopupContent.tryParse({
+          'version': 1,
+          'layout': 'modal',
+          'size': 'lg',
+          'title': 'FELIZ CUMPLEAÑOS {{first_name}}',
+          'mediaPlacement': 'background',
+          'fullscreenBackground': 'color',
+          'theme': {'background': '#A73535', 'text': '#FFFFFF', 'primary': '#009E40'},
+          'video': {
+            'url': 'https://cdn.example/prev-clip.mp4',
+            'loop': true,
+            'muted': true,
+          },
+          'overlay': {'mode': 'gradient', 'opacity': 0.3},
+        })!;
+    await _pumpPopup(tester, content);
+    expect(find.byKey(PopupKeys.modalCoverMedia), findsNothing);
+    expect(find.byKey(PopupKeys.videoPlayer(content.video!.url)), findsNothing);
+    expect(find.byType(PopupMediaView), findsNothing);
+    expect(find.text('FELIZ CUMPLEAÑOS {{first_name}}'), findsOneWidget);
+  });
+
   testWidgets('modal without media keeps theme text colour and omits PopupMediaView', (
     tester,
   ) async {
@@ -828,7 +854,7 @@ class _FakeVideoPlayerController extends ValueNotifier<VideoPlayerValue>
       isInitialized: true,
       isPlaying: true,
       isBuffering: false,
-      position: const Duration(milliseconds: 33),
+      position: const Duration(milliseconds: 100),
     );
   }
 

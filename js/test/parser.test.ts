@@ -58,7 +58,7 @@ describe('web resolution & sample fixtures', () => {
     expect(resolved.contentLevel).toBe(2);
   });
 
-  it('keeps Web full-bleed after stale color normalization when overlay implies background', () => {
+  it('honors explicit color fullscreenBackground on modal with overlay and retained image', () => {
     const legacyOverlayModal = parsePopupContent({
       version: 1,
       layout: 'modal',
@@ -69,15 +69,15 @@ describe('web resolution & sample fixtures', () => {
       title: 'Promo',
       buttons: [{ label: 'Ok', style: 'primary', action: { type: 'dismiss' } }]
     })!;
-    expect(legacyOverlayModal.fullscreenBackground).toBeUndefined();
+    expect(legacyOverlayModal.fullscreenBackground).toBe('color');
     expect(resolveMediaPlacement(legacyOverlayModal, 'web')).toBe('background');
     const resolved = resolveWebPopup(legacyOverlayModal);
     expect(resolved.legacyStacked).toBe(false);
-    expect(resolved.showMedia).toBe(true);
+    expect(resolved.showMedia).toBe(false);
     expect(resolved.overlay).not.toBeNull();
   });
 
-  it('clears stale color fullscreenBackground on full-bleed modal parse', () => {
+  it('honors color fullscreenBackground on full-bleed modal parse', () => {
     const content = parsePopupContent({
       version: 1,
       layout: 'modal',
@@ -87,8 +87,8 @@ describe('web resolution & sample fixtures', () => {
       image: { url: 'https://cdn.example/a.png' },
       overlay: { mode: 'solid', color: '#000000' }
     });
-    expect(content?.fullscreenBackground).toBeUndefined();
-    expect(usesDisplayedFullBleedBackgroundMedia(content!, 'web')).toBe(true);
+    expect(content?.fullscreenBackground).toBe('color');
+    expect(usesDisplayedFullBleedBackgroundMedia(content!, 'web')).toBe(false);
   });
 
   it('resolves video background and media-only Web modals', () => {

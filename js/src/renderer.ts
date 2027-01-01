@@ -122,6 +122,8 @@ function resolveVideoPosterUrl(
 
 const STILL_IMAGE_PREFETCH_MS = 8000;
 
+const MIN_VIDEO_REVEAL_SEC = 0.2;
+
 function bindVideoPosterReveal(videoEl: HTMLVideoElement, posterOverlay: HTMLElement | null): void {
   let revealed = false;
   const reveal = () => {
@@ -130,20 +132,39 @@ function bindVideoPosterReveal(videoEl: HTMLVideoElement, posterOverlay: HTMLEle
     }
     revealed = true;
     videoEl.classList.add('optikpi-media-video--playing');
-    if (posterOverlay?.isConnected) {
-      posterOverlay.remove();
+    window.setTimeout(() => {
+      if (posterOverlay?.isConnected) {
+        posterOverlay.remove();
+      }
+    }, 100);
+  };
+  const maybeRevealFromPlayhead = () => {
+    if (videoEl.currentTime >= MIN_VIDEO_REVEAL_SEC) {
+      reveal();
     }
   };
-  videoEl.addEventListener('playing', () => {
-    if (videoEl.currentTime > 0) {
-      reveal();
-    }
-  });
-  videoEl.addEventListener('timeupdate', () => {
-    if (videoEl.currentTime > 0) {
-      reveal();
-    }
-  });
+  const requestFrame =
+    typeof videoEl.requestVideoFrameCallback === 'function'
+      ? videoEl.requestVideoFrameCallback.bind(videoEl)
+      : null;
+  if (requestFrame) {
+    const waitForPaintedFrame = () => {
+      if (revealed) return;
+      requestFrame(() => {
+        maybeRevealFromPlayhead();
+        if (!revealed) {
+          waitForPaintedFrame();
+        }
+      });
+    };
+    videoEl.addEventListener('playing', () => {
+      if (videoEl.currentTime > 0) {
+        waitForPaintedFrame();
+      }
+    });
+  }
+  videoEl.addEventListener('playing', maybeRevealFromPlayhead);
+  videoEl.addEventListener('timeupdate', maybeRevealFromPlayhead);
 }
 
 function preloadStillImage(win: Window, url: string, timeoutMs: number): Promise<void> {
@@ -883,8 +904,8 @@ export function renderModalPopup(
     appendCoverMediaToHost(doc, modal, popup, attachTap, enterNoMediaState);
   }
 
-  // Media overlay
-  if (popup.showMedia && popup.overlay) {
+  // Media overlay (skip at 0% — avoids compositing glitches over video/poster)
+  if (popup.showMedia && popup.overlay && popup.overlay.opacity > 0) {
     mediaOverlayEl = doc.createElement('div');
     mediaOverlayEl.className = 'optikpi-overlay';
     mediaOverlayEl.setAttribute('data-testid', 'optikpi-overlay');

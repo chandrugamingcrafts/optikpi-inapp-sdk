@@ -101,6 +101,28 @@ InAppPopup inApp(
 );
 
 /// A pop-up whose image is a real URL, so the controller waits for it before showing.
+/// Full-bleed video background; controller should show without waiting on poster prefetch.
+InAppPopup inAppWithVideo(String id, {DateTime? createdAt}) {
+  final json = inApp(id, layout: PopupLayout.fullscreen).content.toJson();
+  return InAppPopup(
+    id: id,
+    trackingId: 'trk-$id',
+    createdAt: createdAt ?? DateTime.utc(2026, 10, 1),
+    content:
+        PopupContent.tryParse({
+          ...json,
+          'layout': 'fullscreen',
+          'mediaPlacement': 'background',
+          'fullscreenBackground': 'video',
+          'image': {'url': 'https://img.test/$id-still.png'},
+          'video': {
+            'url': 'https://cdn.test/$id.mp4',
+            'posterUrl': 'https://img.test/$id-poster.png',
+          },
+        })!,
+  );
+}
+
 InAppPopup inAppWithImage(
   String id, {
   PopupLayout layout = PopupLayout.modal,

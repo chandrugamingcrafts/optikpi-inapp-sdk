@@ -434,10 +434,7 @@ public final class PopupContent {
         PopupWebImage.tryParse(map.opt("webImage")));
   }
 
-  /**
-   * Matches {@code ensureFullBleedBackgroundUsesMedia} in popup.types.ts: a stale {@code color}
-   * flag must not hide media when placement is full-background.
-   */
+  /** Honors editor {@code fullscreenBackground}, including {@code color} when media stays in the payload but must not paint. */
   private static PopupFullscreenBackground normalizeFullscreenBackgroundForDelivery(
       PopupLayout layout,
       PopupFullscreenBackground explicit,
@@ -445,17 +442,7 @@ public final class PopupContent {
       PopupOverlay overlay,
       PopupImage image,
       PopupVideo video) {
-    if (layout != PopupLayout.modal) {
-      return explicit;
-    }
-    boolean hasMedia = image != null || video != null;
-    if (!hasMedia || explicit != PopupFullscreenBackground.color) {
-      return explicit;
-    }
-    if (placement != PopupMediaPlacement.background && overlay == null) {
-      return explicit;
-    }
-    return null;
+    return explicit;
   }
 
   static boolean isExactlyOne(Object value) {
@@ -476,9 +463,6 @@ public final class PopupContent {
   }
 
   public boolean drawsImage() {
-    if (image == null) {
-      return false;
-    }
     switch (layout) {
       case modal:
       case fullscreen:
@@ -486,18 +470,21 @@ public final class PopupContent {
           return false;
         }
         if (usesDisplayedFullBleedBackgroundMedia()) {
-          return resolveChannelFullBleedCoverMedia().image != null;
+          if (resolveChannelFullBleedCoverMedia().image != null) {
+            return true;
+          }
+          return rendersVideoMedia() && getEffectiveVideoPosterUrl() != null;
         }
         if (usesLegacyStackedPopup() && hasMedia()) {
-          return true;
+          return image != null;
         }
         return false;
       case bottomSheet:
-        return size != PopupSize.sm;
+        return image != null && size != PopupSize.sm;
       case toast:
-        return size == PopupSize.md;
+        return image != null && size == PopupSize.md;
       default:
-        return true;
+        return image != null;
     }
   }
 }

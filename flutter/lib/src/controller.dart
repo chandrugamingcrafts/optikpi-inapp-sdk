@@ -382,9 +382,11 @@ class OptikpiInAppController with WidgetsBindingObserver {
 
   Future<void> _prefetchPopupStillImages(PopupContent content) async {
     final urls = <String>{};
-    final poster = content.effectiveVideoPosterUrl;
-    if (poster != null) {
-      urls.add(poster);
+    if (content.rendersVideoMedia()) {
+      final poster = content.effectiveVideoPosterUrl;
+      if (poster != null) {
+        urls.add(poster);
+      }
     }
     if (content.drawsImage() && content.image != null && !content.image!.isGradient) {
       urls.add(content.image!.url);
@@ -429,7 +431,13 @@ class OptikpiInAppController with WidgetsBindingObserver {
         now: _clock(),
       );
       if (next != null) {
-        await _prefetchPopupStillImages(next.content);
+        final prefetch = _prefetchPopupStillImages(next.content);
+        // Video pop-ups draw poster + MP4 in [PopupVideoPlayer]; don't hold the queue for prefetch.
+        if (next.content.rendersVideoMedia()) {
+          unawaited(prefetch);
+        } else {
+          await prefetch;
+        }
       }
     } catch (error) {
       // Silent by contract (storage failed); the next show moment tries again.
@@ -475,13 +483,20 @@ class OptikpiInAppController with WidgetsBindingObserver {
       createdAt: _clock().toUtc(),
       content: content,
     );
-    current.value = ActivePopup._(
+    final next = ActivePopup._(
       popup,
       null,
       onDeepLink ?? _session?.onDeepLink,
       onCustomAction ?? _session?.onCustomAction,
       isTest: true,
     );
+    // Tear down any on-screen test pop-up (and its video player) before showing the next payload.
+    if (current.value?.isTest == true) {
+      current.value = null;
+      scheduleMicrotask(() => current.value = next);
+    } else {
+      current.value = next;
+    }
   }
 
   // ---- what the host reports ------------------------------------------------------------------

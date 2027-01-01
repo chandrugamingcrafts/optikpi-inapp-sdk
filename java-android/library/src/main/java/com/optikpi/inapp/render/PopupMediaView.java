@@ -95,7 +95,7 @@ public final class PopupMediaView extends FrameLayout {
 
               @Override
               public void onFirstFrame() {
-                imageView.setVisibility(GONE);
+                postDelayed(() -> imageView.setVisibility(GONE), 100);
               }
             });
     playerView.setZ(0f);

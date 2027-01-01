@@ -317,26 +317,16 @@ function parseFullscreenBackground(value: unknown): PopupFullscreenBackground | 
   return undefined;
 }
 
-/** Clears stale `fullscreenBackground: color` on modals that still deliver full-bleed media. */
+/** Honors editor `fullscreenBackground`, including `color` when media stays in the payload but must not paint. */
 function normalizeFullscreenBackgroundForDelivery(
   layout: PopupLayout,
   explicit: PopupFullscreenBackground | undefined,
-  placement: PopupMediaPlacement | undefined,
-  overlay: PopupOverlay | undefined,
-  image: PopupImage | undefined,
-  video: PopupVideo | undefined
+  _placement: PopupMediaPlacement | undefined,
+  _overlay: PopupOverlay | undefined,
+  _image: PopupImage | undefined,
+  _video: PopupVideo | undefined
 ): PopupFullscreenBackground | undefined {
-  if (layout !== 'modal') {
-    return explicit;
-  }
-  const hasMedia = Boolean(image?.url || video?.url);
-  if (!hasMedia || explicit !== 'color') {
-    return explicit;
-  }
-  if (placement !== 'background' && overlay == null) {
-    return explicit;
-  }
-  return undefined;
+  return explicit;
 }
 
 function parseClose(value: unknown): PopupClose {

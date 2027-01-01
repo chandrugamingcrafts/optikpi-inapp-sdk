@@ -755,6 +755,23 @@ void main() {
       await h.dispose();
     });
 
+    testWidgets('a video pop-up shows while poster prefetch is still pending', (tester) async {
+      final images = GatedImages();
+      final h = Harness(
+        tester,
+        images: images,
+        source: FakeSource(result: PopupFetchResult(popups: [inAppWithVideo('v')])),
+      );
+      await h.pumpApp();
+      h.controller.didChangeRoute('/home');
+      unawaited(h.controller.init(context: ctx, source: h.source));
+      await pumpFor(tester, const Duration(seconds: 2));
+      expect(h.shownId, 'v');
+      images.release();
+      await pumpFor(tester, OptikpiInAppController.imageWait);
+      await h.dispose();
+    });
+
     testWidgets('an image load that never ends holds the pop-up back only for imageWait', (
       tester,
     ) async {

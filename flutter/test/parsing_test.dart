@@ -193,18 +193,21 @@ void main() {
       expect(invalid.overlay, isNull);
     });
 
-    test('stale fullscreenBackground color on full-bleed modal is cleared on parse', () {
-      final staleColorFlag =
+    test('fullscreenBackground color hides full-bleed media when attachments remain', () {
+      final colorOnlyModal =
           PopupContent.tryParse({
             'layout': 'modal',
-            'size': 'md',
+            'size': 'lg',
             'mediaPlacement': 'background',
             'fullscreenBackground': 'color',
-            'image': {'url': 'https://cdn.example/a.png'},
-            'overlay': {'mode': 'solid', 'color': '#000000'},
+            'theme': {'background': '#A73535'},
+            'video': {'url': 'https://cdn.example/clip.mp4'},
+            'overlay': {'mode': 'gradient', 'opacity': 0.3},
           })!;
-      expect(staleColorFlag.fullscreenBackground, isNull);
-      expect(staleColorFlag.usesDisplayedFullBleedBackgroundMedia(), isTrue);
+      expect(colorOnlyModal.fullscreenBackground, PopupFullscreenBackground.color);
+      expect(colorOnlyModal.usesDisplayedFullBleedBackgroundMedia(), isFalse);
+      expect(colorOnlyModal.rendersVideoMedia(), isFalse);
+      expect(colorOnlyModal.resolveChannelFullBleedCoverMedia().video, isNull);
     });
 
     test('fullscreenBackground video resolves cover media and display flags', () {
@@ -221,6 +224,22 @@ void main() {
       expect(videoBackground.resolveChannelFullBleedCoverMedia().video?.url,
           'https://cdn.example/clip.mp4');
       expect(videoBackground.resolveChannelFullBleedCoverMedia().image, isNull);
+
+      final videoWithPosterOnly =
+          PopupContent.tryParse({
+            'layout': 'fullscreen',
+            'fullscreenBackground': 'video',
+            'mediaPlacement': 'background',
+            'video': {
+              'url': 'https://cdn.example/clip.mp4',
+              'posterUrl': 'https://cdn.example/poster.jpg',
+            },
+            'overlay': {'mode': 'gradient', 'opacity': 0},
+          })!;
+      final posterCover = videoWithPosterOnly.resolveChannelFullBleedCoverMedia();
+      expect(posterCover.image, isNull);
+      expect(posterCover.video?.url, 'https://cdn.example/clip.mp4');
+      expect(videoWithPosterOnly.drawsImage(), isTrue);
 
       final fullscreenVideo =
           PopupContent.tryParse({

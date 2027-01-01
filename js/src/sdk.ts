@@ -857,6 +857,19 @@ export class OptikpiInAppController {
     return eligible[0] ?? null;
   }
 
+  /** True when logout, auth pause, or a player switch invalidated the popup's owning session. */
+  private isPresentOwnerStale(owner: RequestContext): boolean {
+    if (this.authPaused) return true;
+    return this.activeContextForOwner(owner) === null;
+  }
+
+  private releaseClaimAndMaybeDeferPopup(popup: InAppPopup, context: RequestContext): void {
+    this.shownStore.releaseShown(popup.id);
+    if (!this.activeModal) {
+      this.pendingPopup = { popup, context };
+    }
+  }
+
   private async presentPopup(popup: InAppPopup, context: RequestContext): Promise<void> {
     // Keep the open interaction; defer the newly fetched popup until it finishes.
     if (this.activeModal) {
@@ -868,6 +881,26 @@ export class OptikpiInAppController {
     if (this.doc.visibilityState !== 'visible') {
       this.pendingPopup = { popup, context };
       logDebug('deferred popup; document not visible');
+      return;
+    }
+
+    if (this.isPresentOwnerStale(context)) {
+      logDebug(`popup ${popup.id} skipped; session no longer current`);
+      return;
+    }
+
+    const resolved = resolveWebPopup(popup.content);
+    // Prefetch before claiming shown so navigation during a slow load cannot orphan a claim.
+    await prefetchResolvedWebPopupStillImages(resolved, this.win);
+
+    if (this.isPresentOwnerStale(context)) {
+      logDebug(`popup ${popup.id} skipped after prefetch; session no longer current`);
+      return;
+    }
+    if (this.doc.visibilityState !== 'visible' || this.activeModal) {
+      if (!this.activeModal) {
+        this.pendingPopup = { popup, context };
+      }
       return;
     }
 
@@ -884,22 +917,12 @@ export class OptikpiInAppController {
       logDebug(`popup ${popup.id} already claimed`);
       return;
     }
-    if (this.doc.visibilityState !== 'visible' || this.activeModal) {
-      this.shownStore.releaseShown(popup.id);
-      if (!this.activeModal) {
-        this.pendingPopup = { popup, context };
-      }
-      return;
-    }
-
-    const resolved = resolveWebPopup(popup.content);
-    await prefetchResolvedWebPopupStillImages(resolved, this.win);
-
-    if (this.doc.visibilityState !== 'visible' || this.activeModal) {
-      this.shownStore.releaseShown(popup.id);
-      if (!this.activeModal) {
-        this.pendingPopup = { popup, context };
-      }
+    if (
+      this.isPresentOwnerStale(context) ||
+      this.doc.visibilityState !== 'visible' ||
+      this.activeModal
+    ) {
+      this.releaseClaimAndMaybeDeferPopup(popup, context);
       return;
     }
 
@@ -950,11 +973,10 @@ export class OptikpiInAppController {
     );
 
     // Final visibility check after sync DOM work: only then is the popup "drawn".
-    if (this.doc.visibilityState !== 'visible') {
+    if (this.isPresentOwnerStale(context) || this.doc.visibilityState !== 'visible') {
       handle.destroy();
-      this.shownStore.releaseShown(popup.id);
-      this.pendingPopup = { popup, context };
-      logDebug('deferred popup after render; document not visible');
+      this.releaseClaimAndMaybeDeferPopup(popup, context);
+      logDebug('deferred popup after render; document not visible or session stale');
       return;
     }
 

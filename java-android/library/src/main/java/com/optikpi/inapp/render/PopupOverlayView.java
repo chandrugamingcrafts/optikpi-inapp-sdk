@@ -401,6 +401,17 @@ public final class PopupOverlayView extends FrameLayout {
     if (content.overlay == null) {
       return;
     }
+    double opacity =
+        Math.max(
+            0.0,
+            Math.min(
+                1.0,
+                content.overlay.opacity != null
+                    ? content.overlay.opacity
+                    : content.theme.overlayOpacity));
+    if (opacity <= 0.0) {
+      return;
+    }
     stack.addView(
         new PopupOverlayLayerView(getContext(), content.overlay, content.theme.overlayOpacity),
         new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));

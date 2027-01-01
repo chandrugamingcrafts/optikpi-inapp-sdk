@@ -31,6 +31,7 @@ abstract final class PopupKeys {
   static const close = ValueKey('optikpi_inapp.close');
   static const image = ValueKey('optikpi_inapp.image');
   static const video = ValueKey('optikpi_inapp.video');
+  static ValueKey<String> videoPlayer(String? url) => ValueKey('optikpi_inapp.video.${url ?? ''}');
   static ValueKey<String> button(int index) => ValueKey('optikpi_inapp.button.$index');
 }
 
@@ -125,6 +126,9 @@ class _Layout {
   // ---- shared pieces ------------------------------------------------------------------------
 
   static const Color _white = Color(0xFFFFFFFF);
+
+  /// Faint wash while cover media bytes load (avoid white flash on video posters).
+  static const Color _mediaLoadPlaceholder = Color(0xFF000000);
 
   static const PopupOverlay _defaultMediaOverlay = PopupOverlay(
     mode: PopupOverlayMode.solid,
@@ -408,7 +412,7 @@ class _Layout {
                               images: view.images,
                               placeholder: theme.text,
                               videoBuilder: view.videoBuilder,
-                              videoKey: PopupKeys.video,
+                              videoKey: PopupKeys.videoPlayer(content.video?.url),
                             ),
                           ),
                         Expanded(
@@ -450,16 +454,22 @@ class _Layout {
 
     final body = Stack(
       children: [
-        Positioned.fill(child: ColoredBox(color: theme.background)),
+        Positioned.fill(
+          child: ColoredBox(
+            color: hasMedia && content.rendersVideoMedia()
+                ? _mediaLoadPlaceholder
+                : theme.background,
+          ),
+        ),
         if (hasMedia)
           Positioned.fill(
             child: PopupMediaView(
               video: _fullBleedCover.video,
               image: _fullBleedCover.image,
               images: view.images,
-              placeholder: foreground,
+              placeholder: _mediaLoadPlaceholder,
               videoBuilder: view.videoBuilder,
-              videoKey: PopupKeys.video,
+              videoKey: PopupKeys.videoPlayer(_fullBleedCover.video?.url),
             ),
           ),
         if (overlayConfig != null)
@@ -471,31 +481,34 @@ class _Layout {
             ),
           ),
         Positioned.fill(
-          child: DefaultTextStyle.merge(
-            style: TextStyle(color: foreground),
-            child: CustomScrollView(
-              slivers: [
-                SliverFillRemaining(
-                  hasScrollBody: false,
-                  child: Padding(
-                    padding: EdgeInsets.fromLTRB(
-                      24 + insets.left,
-                      48 + insets.top,
-                      24 + insets.right,
-                      24 + insets.bottom,
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        if (weights.top > 0) Spacer(flex: weights.top),
-                        _textBlock(foregroundColor: foreground),
-                        _buttons(_deliverableButtons, foregroundColor: foreground),
-                        if (weights.bottom > 0) Spacer(flex: weights.bottom),
-                      ],
+          child: ColoredBox(
+            color: Colors.transparent,
+            child: DefaultTextStyle.merge(
+              style: TextStyle(color: foreground),
+              child: CustomScrollView(
+                slivers: [
+                  SliverFillRemaining(
+                    hasScrollBody: false,
+                    child: Padding(
+                      padding: EdgeInsets.fromLTRB(
+                        24 + insets.left,
+                        48 + insets.top,
+                        24 + insets.right,
+                        24 + insets.bottom,
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (weights.top > 0) Spacer(flex: weights.top),
+                          _textBlock(foregroundColor: foreground),
+                          _buttons(_deliverableButtons, foregroundColor: foreground),
+                          if (weights.bottom > 0) Spacer(flex: weights.bottom),
+                        ],
+                      ),
                     ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
@@ -763,7 +776,7 @@ class _Layout {
             images: view.images,
             placeholder: _white,
             videoBuilder: view.videoBuilder,
-            videoKey: PopupKeys.video,
+            videoKey: PopupKeys.videoPlayer(content.video?.url),
           ),
         ),
       );
@@ -853,7 +866,7 @@ class _Layout {
                     images: view.images,
                     placeholder: theme.text,
                     videoBuilder: view.videoBuilder,
-                    videoKey: PopupKeys.video,
+                    videoKey: PopupKeys.videoPlayer(content.video?.url),
                   ),
                 ),
               Padding(
@@ -917,9 +930,9 @@ class _Layout {
               video: _fullBleedCover.video,
               image: _fullBleedCover.image,
               images: view.images,
-              placeholder: foreground,
+              placeholder: _mediaLoadPlaceholder,
               videoBuilder: view.videoBuilder,
-              videoKey: PopupKeys.video,
+              videoKey: PopupKeys.videoPlayer(_fullBleedCover.video?.url),
             ),
           ),
           Positioned.fill(

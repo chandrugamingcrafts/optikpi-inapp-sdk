@@ -29,8 +29,14 @@ class PopupHost extends StatelessWidget {
                   child: BlockSemantics(
                     blocking: popupBlocksPage(active.content.layout),
                     child: _ActivePopup(
-                      // A new pop-up gets a new State, so the old one's timer dies with it.
-                      key: ObjectKey(active),
+                      // Key includes payload identity so send-test swaps remount media (no stale video).
+                      key: ValueKey(
+                        '${active.popup.id}:'
+                        '${active.content.layout.name}:'
+                        '${active.content.fullscreenBackground?.name}:'
+                        '${active.content.video?.url ?? ''}:'
+                        '${active.content.image?.url ?? ''}',
+                      ),
                       controller: controller,
                       active: active,
                     ),
