@@ -898,6 +898,10 @@ export class OptikpiInAppController {
       logDebug(`popup ${popup.id} skipped after prefetch; session no longer current`);
       return;
     }
+    if (this.popupExpired(popup)) {
+      logDebug(`popup ${popup.id} expired during prefetch`);
+      return;
+    }
     if (this.doc.visibilityState !== 'visible' || this.activeModal) {
       this.pendingPopup = { popup, context };
       if (this.activeModal) {
@@ -924,8 +928,14 @@ export class OptikpiInAppController {
     if (
       this.isPresentOwnerStale(context) ||
       this.doc.visibilityState !== 'visible' ||
-      this.activeModal
+      this.activeModal ||
+      this.popupExpired(popup)
     ) {
+      if (this.popupExpired(popup)) {
+        this.shownStore.releaseShown(popup.id);
+        logDebug(`popup ${popup.id} expired before render`);
+        return;
+      }
       this.releaseClaimAndMaybeDeferPopup(popup, context);
       return;
     }

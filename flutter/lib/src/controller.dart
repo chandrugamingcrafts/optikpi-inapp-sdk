@@ -119,6 +119,7 @@ class OptikpiInAppController with WidgetsBindingObserver {
   bool _observing = false;
   Timer? _flushTimer;
   int _testCount = 0;
+  int _testPreviewGeneration = 0;
 
   String? _route;
   int _visit = 0;
@@ -476,6 +477,7 @@ class OptikpiInAppController with WidgetsBindingObserver {
     PopupCustomActionHandler? onCustomAction,
   }) {
     unawaited(_prefetchPopupStillImages(content));
+    final previewGeneration = ++_testPreviewGeneration;
     _testCount++;
     final popup = InAppPopup(
       id: 'test-$_testCount',
@@ -493,7 +495,11 @@ class OptikpiInAppController with WidgetsBindingObserver {
     // Tear down any on-screen test pop-up (and its video player) before showing the next payload.
     if (current.value?.isTest == true) {
       current.value = null;
-      scheduleMicrotask(() => current.value = next);
+      scheduleMicrotask(() {
+        if (previewGeneration == _testPreviewGeneration) {
+          current.value = next;
+        }
+      });
     } else {
       current.value = next;
     }

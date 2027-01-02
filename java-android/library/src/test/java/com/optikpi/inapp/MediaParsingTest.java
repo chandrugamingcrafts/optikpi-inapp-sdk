@@ -106,12 +106,12 @@ public class MediaParsingTest {
                   "image": { "url": "https://cdn.example/a.png" }
                 }
                 """));
-    assertNull(iabBackground.fullscreenBackground);
+    assertEquals(PopupFullscreenBackground.color, iabBackground.fullscreenBackground);
     assertFalse(iabBackground.usesDisplayedFullBleedBackgroundMedia());
     assertFalse(iabBackground.drawsImage());
     assertFalse(iabBackground.rendersVideoMedia());
 
-    PopupContent staleColorFlag =
+    PopupContent colorBackgroundModal =
         PopupContent.tryParse(
             new JSONObject(
                 """
@@ -124,9 +124,9 @@ public class MediaParsingTest {
                   "overlay": { "mode": "solid", "color": "#000000" }
                 }
                 """));
-    assertNotNull(staleColorFlag);
-    assertNull(staleColorFlag.fullscreenBackground);
-    assertTrue(staleColorFlag.usesDisplayedFullBleedBackgroundMedia());
+    assertNotNull(colorBackgroundModal);
+    assertEquals(PopupFullscreenBackground.color, colorBackgroundModal.fullscreenBackground);
+    assertFalse(colorBackgroundModal.usesDisplayedFullBleedBackgroundMedia());
   }
 
   @Test
