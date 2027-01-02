@@ -818,14 +818,16 @@ export class OptikpiInAppController {
       if (!candidate) return;
 
       if (this.doc.visibilityState !== 'visible') {
-        this.pendingPopup = { popup: candidate, context: currentContext };
-        logDebug('deferred popup until document is visible');
+        if (this.deferPopup(candidate, currentContext)) {
+          logDebug('deferred popup until document is visible');
+        }
         return;
       }
 
       if (this.authPaused || this.context !== currentContext) {
-        this.pendingPopup = { popup: candidate, context: currentContext };
-        logDebug('deferred popup until authentication resumes');
+        if (this.deferPopup(candidate, currentContext)) {
+          logDebug('deferred popup until authentication resumes');
+        }
         return;
       }
 
@@ -863,25 +865,57 @@ export class OptikpiInAppController {
     return this.activeContextForOwner(owner) === null;
   }
 
-  private releaseClaimAndMaybeDeferPopup(popup: InAppPopup, context: RequestContext): void {
-    this.shownStore.releaseShown(popup.id);
-    if (this.isPresentOwnerStale(context)) {
-      return;
+  /** Matches {@link selectNextPopup}: newer `createdAt` wins; tie-break on id for stable ordering. */
+  private isNewerOrEqualDelivery(candidate: InAppPopup, incumbent: InAppPopup): boolean {
+    const candidateMs = candidate.createdAt.getTime();
+    const incumbentMs = incumbent.createdAt.getTime();
+    if (candidateMs !== incumbentMs) {
+      return candidateMs > incumbentMs;
+    }
+    return candidate.id.localeCompare(incumbent.id) >= 0;
+  }
+
+  private shouldReplacePendingPopup(candidate: InAppPopup): boolean {
+    const existing = this.pendingPopup;
+    if (!existing) {
+      return true;
+    }
+    return this.isNewerOrEqualDelivery(candidate, existing.popup);
+  }
+
+  private deferPopup(popup: InAppPopup, context: RequestContext): boolean {
+    // Auth pause only blocks presentation; the pending slot can still hold a delivery for resume.
+    if (this.activeContextForOwner(context) === null) {
+      return false;
+    }
+    if (!this.shouldReplacePendingPopup(popup)) {
+      logDebug(
+        `popup ${popup.id} not deferred; ${this.pendingPopup!.popup.id} is already pending with newer delivery`
+      );
+      return false;
     }
     this.pendingPopup = { popup, context };
+    return true;
+  }
+
+  private releaseClaimAndMaybeDeferPopup(popup: InAppPopup, context: RequestContext): void {
+    this.shownStore.releaseShown(popup.id);
+    this.deferPopup(popup, context);
   }
 
   private async presentPopup(popup: InAppPopup, context: RequestContext): Promise<void> {
     // Keep the open interaction; defer the newly fetched popup until it finishes.
     if (this.activeModal) {
-      this.pendingPopup = { popup, context };
-      logDebug('deferred popup; active modal still open');
+      if (this.deferPopup(popup, context)) {
+        logDebug('deferred popup; active modal still open');
+      }
       return;
     }
 
     if (this.doc.visibilityState !== 'visible') {
-      this.pendingPopup = { popup, context };
-      logDebug('deferred popup; document not visible');
+      if (this.deferPopup(popup, context)) {
+        logDebug('deferred popup; document not visible');
+      }
       return;
     }
 
@@ -903,11 +937,12 @@ export class OptikpiInAppController {
       return;
     }
     if (this.doc.visibilityState !== 'visible' || this.activeModal) {
-      this.pendingPopup = { popup, context };
-      if (this.activeModal) {
-        logDebug(`popup ${popup.id} deferred; another modal opened during prefetch`);
-      } else {
-        logDebug('deferred popup; document not visible after prefetch');
+      if (this.deferPopup(popup, context)) {
+        if (this.activeModal) {
+          logDebug(`popup ${popup.id} deferred; another modal opened during prefetch`);
+        } else {
+          logDebug('deferred popup; document not visible after prefetch');
+        }
       }
       return;
     }
@@ -915,9 +950,10 @@ export class OptikpiInAppController {
     // Claim before render so a second tab that lost the race never keeps a modal.
     const claim = this.shownStore.claimShown(popup.id, popup.expiresAt ?? null);
     if (claim === 'contended') {
-      this.pendingPopup = { popup, context };
-      this.scheduleClaimRetry();
-      logDebug(`popup ${popup.id} deferred; storage busy`);
+      if (this.deferPopup(popup, context)) {
+        this.scheduleClaimRetry();
+        logDebug(`popup ${popup.id} deferred; storage busy`);
+      }
       return;
     }
     this.cancelClaimRetry();
